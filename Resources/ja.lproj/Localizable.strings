@@ -159,3 +159,14 @@
 "apps.copyPackage" = "パッケージ名をコピー";
 "apps.userOnly" = "サードパーティのみ";
 "apps.userOnlyHint" = "ユーザーがインストールしたアプリのみ表示";
+
+/* 截图 */
+"screenshot.button" = "デバイスの画面をキャプチャして Mac に保存";
+"screenshot.failed" = "スクリーンショットに失敗しました";
+"screenshot.failedHint" = "デバイスから画面を取得できませんでした。デバイスのロックが解除され、adb 接続が正常であることを確認して再試行してください。";
+"settings.screenshotDir" = "スクリーンショットの保存先";
+"settings.screenshotDirUnset" = "未設定（毎回保存先を選択）";
+"screenshot.savedFormat" = "スクリーンショットを保存しました：%@";
+"action.rename" = "名前を変更";
+"rename.prompt" = "新しい名前";
+"rename.failed" = "名前の変更に失敗しました";

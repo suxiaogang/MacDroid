@@ -48,7 +48,10 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 /// 并用与目标语言匹配的 Locale 格式化，否则 .stringsdict 复数规则会失效。
 enum L {
     private static var bundle: Bundle = .main
-    private static var locale: Locale = .current
+    /// 当前界面语言对应的 Locale（跟随系统时为 .current）。
+    /// 数字/字节等 Foundation 格式化必须用它，否则 app 切英文后
+    /// ByteCountFormatter 仍按系统语言输出「字节」。
+    private(set) static var locale: Locale = .current
     /// 切换语言时自增，供视图 id() 触发重建
     private(set) static var revision = 0
 
@@ -193,7 +196,8 @@ struct FileEntry: Identifiable, Hashable {
     let isDirectory: Bool
     let isSymlink: Bool
     let size: Int64?
-    let modified: Date?
+    /// ls 只给到分钟；列目录后由批量 stat 回填秒级精度（stat 不可用时保留分钟值）
+    var modified: Date?
     /// macOS 的 hidden 标记（如 ~/Library）；点开头条目另行判断
     var isHiddenFlag = false
 
@@ -267,9 +271,43 @@ struct AndroidDeviceInfo: Equatable {
     }
 }
 
-/// 字节数格式化（与文件列表口径一致）
+/// 字节数格式化（与文件列表口径一致）。
+/// ByteCountFormatter 无公开 locale 属性（跟随系统语言），app 内切语言
+/// （如系统中文 + 界面英文）时会残留「字节」等系统语言单位。
+/// 方案：弃用 ByteCountFormatter，按界面语言选单位词 +
+/// NumberFormatter（显式 locale）拼装，8 种语言输出完全受控；
+/// 阈值与舍入对齐 ByteCountFormatter .file 口径（1000 进制，<10 保留 1 位小数）。
 func storageSizeText(_ bytes: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    let lang = L.locale.identifier
+    // 单位词表：bytes / KB / MB / GB / TB（各语言界面惯用写法）
+    let units: [String]
+    let byteUnit: String
+    switch lang {
+    case let l where l.hasPrefix("zh-Hans"): byteUnit = "字节"; units = ["KB", "MB", "GB", "TB"]
+    case let l where l.hasPrefix("zh"):      byteUnit = "位元組"; units = ["KB", "MB", "GB", "TB"]
+    case let l where l.hasPrefix("ja"):      byteUnit = "バイト"; units = ["KB", "MB", "GB", "TB"]
+    case let l where l.hasPrefix("ko"):      byteUnit = "바이트"; units = ["KB", "MB", "GB", "TB"]
+    case let l where l.hasPrefix("de"):      byteUnit = "Bytes"; units = ["KB", "MB", "GB", "TB"]
+    case let l where l.hasPrefix("fr"):      byteUnit = "octets"; units = ["Ko", "Mo", "Go", "To"]
+    case let l where l.hasPrefix("es"):      byteUnit = "bytes"; units = ["KB", "MB", "GB", "TB"]
+    default:                                 byteUnit = "bytes"; units = ["KB", "MB", "GB", "TB"]
+    }
+    if bytes < 1000 {
+        return "\(bytes) \(byteUnit)"
+    }
+    var value = Double(bytes)
+    var idx = -1
+    while value >= 1000 && idx < units.count - 1 {
+        value /= 1000
+        idx += 1
+    }
+    let nf = NumberFormatter()
+    nf.locale = L.locale
+    nf.numberStyle = .decimal
+    nf.maximumFractionDigits = value < 10 ? 1 : 0
+    nf.minimumFractionDigits = 0
+    let num = nf.string(from: NSNumber(value: value)) ?? String(format: "%.1f", value)
+    return "\(num) \(units[idx])"
 }
 
 /// Mac 主机概况：芯片 · 核心 · 内存 · GPU · 系统 · 架构 · 运行时长
@@ -359,7 +397,7 @@ struct MacDeviceInfo: Equatable {
 func entrySizeText(_ entry: FileEntry) -> String {
     if entry.isDirectory { return "—" }
     guard let size = entry.size else { return "—" }
-    return ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+    return storageSizeText(size)
 }
 
 func entryDateText(_ entry: FileEntry) -> String {
@@ -531,6 +569,44 @@ func runProcess(_ launchPath: String, _ arguments: [String]) throws -> ProcessRe
         stdout: String(data: outData, encoding: .utf8) ?? "",
         stderr: String(data: errData, encoding: .utf8) ?? ""
     )
+}
+
+/// 二进制安全版 runProcess：stdout 返回原始 Data，不做 UTF-8 解码。
+/// 用于 `adb exec-out screencap -p` 等输出 PNG 二进制的命令
+/// （runProcess 的 String 解码会破坏二进制数据）。
+func runProcessData(_ launchPath: String, _ arguments: [String]) throws -> (exitCode: Int32, stdout: Data, stderr: String) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: launchPath)
+    process.arguments = arguments
+
+    let outPipe = Pipe()
+    let errPipe = Pipe()
+    process.standardOutput = outPipe
+    process.standardError = errPipe
+
+    try process.run()
+    // 先读后等，避免输出超过管道缓冲区导致死锁
+    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+
+    return (process.terminationStatus, outData,
+            String(data: errData, encoding: .utf8) ?? "")
+}
+
+/// 从可能混入调试文本的 screencap 输出中提取完整 PNG。
+/// 部分旧 ROM（如 Android 7.x）会在 exec-out 的 stdout 前面混入
+/// "minLayer = …capture ok…" 调试行；按 PNG 魔数定位起点、IEND 块校验结尾，
+/// 提取失败返回 nil，调用方回退「设备临时文件 + pull」路径。
+func extractPNG(from data: Data) -> Data? {
+    let magic = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    let iend = Data([0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82])
+    guard let start = data.range(of: magic),
+          let end = data.range(of: iend, options: .backwards),
+          end.upperBound > start.lowerBound else { return nil }
+    let png = data.subdata(in: start.lowerBound..<end.upperBound)
+    // PNG 最小合法体积远大于 100 字节，过滤碎片误匹配
+    return png.count > 100 ? png : nil
 }
 
 // MARK: - Shell 路径处理
@@ -768,6 +844,25 @@ enum ADB {
         }
     }
 
+    /// 设备端重命名（同目录 mv）。先显式检查目标不存在再移动：
+    /// mv 的目标若是已存在目录会把源移动进去而非报错，必须先拦截。
+    /// Android 7.x 的 toybox mv 无 -n 选项，用 [ -e ] 判断（真机验证过）。
+    static func rename(_ adb: String, serial: String, from: String, to: String) throws {
+        let src = shellQuote(from)
+        let dst = shellQuote(to)
+        // 一条 shell 完成「目标存在检查 + mv」，避免两次 adb 往返的竞态窗口
+        let script = "if [ -e \(dst) ]; then echo MACDROID_EXISTS; exit 3; fi; mv \(src) \(dst)"
+        let result = try runProcess(adb, ["-s", serial, "shell", script])
+        if result.stdout.contains("MACDROID_EXISTS") {
+            throw ADBError.commandFailed(L.f("newFolder.errExistsFormat",
+                                             (to as NSString).lastPathComponent))
+        }
+        guard result.exitCode == 0 else {
+            throw ADBError.commandFailed(
+                firstLine(result.stderr + "\n" + result.stdout) ?? L.s("rename.failed"))
+        }
+    }
+
     /// 通过 adb shell 列出目录；路径用单引号包裹防止 shell 注入/分词
     static func listDirectory(_ adb: String, serial: String, path: String) throws -> [FileEntry] {
         // 补尾斜杠：/sdcard 这类符号链接不带斜杠时 ls 只列链接本身而非目录内容
@@ -776,14 +871,47 @@ enum ADB {
         let result = try runProcess(adb, ["-s", serial, "shell", "ls", "-la", quoted])
         // 先解析再判错：ls 对个别无权 stat 的条目会报 Permission denied 并返回非零退出码，
         // 但 stdout 仍是完整可用的目录列表（如根目录 /）；只有解析不出条目才算失败
-        let entries = parseLS(result.stdout)
-        if !entries.isEmpty { return entries }
+        var entries = parseLS(result.stdout)
+        if !entries.isEmpty {
+            // ls 的修改时间只到分钟（秒恒为 00）。补一次批量 stat 取 epoch 秒，
+            // 按名回填精确 mtime；stat 不可用的 ROM 静默保留分钟精度。
+            entries = fillPreciseMtimes(entries, adb: adb, serial: serial, dirPath: dirPath)
+            return entries
+        }
         if result.exitCode == 0 { return [] }
         let message = (result.stderr + "\n" + result.stdout)
             .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty } ?? L.f("error.readDirFormat", dirPath)
         throw ADBError.commandFailed(message)
+    }
+
+    /// 批量 stat 取秒级 mtime 并按文件名回填。
+    /// 一条 shell 内 cd + 三个 glob（* / .[!.]* / ..?*）覆盖普通与点文件、排除 . 和 ..，
+    /// 单次 adb 往返（真机实测 ~40ms）。输出行格式 "%Y %n"（epoch 秒 + 名字），
+    /// 名字可含空格——按首个空格分割；含换行的极端文件名匹配不上则保留 ls 分钟值。
+    /// 用 %Y（mtime epoch）不受设备时区影响；符号链接跟随目标（与 ls -la 行为一致性
+    /// 由 UI 的链接标识兜底，时间显示目标 mtime 更有用）。
+    private static func fillPreciseMtimes(_ entries: [FileEntry], adb: String,
+                                          serial: String, dirPath: String) -> [FileEntry] {
+        let quoted = "'" + dirPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let script = "cd \(quoted) && stat -c '%Y %n' -- * .[!.]* ..?* 2>/dev/null"
+        guard let r = try? runProcess(adb, ["-s", serial, "shell", script]),
+              !r.stdout.isEmpty else { return entries }
+        var mtimes: [String: Date] = [:]
+        for line in r.stdout.split(separator: "\n") {
+            guard let sp = line.firstIndex(of: " "),
+                  let epoch = TimeInterval(line[line.startIndex..<sp]) else { continue }
+            let name = String(line[line.index(after: sp)...])
+            mtimes[name] = Date(timeIntervalSince1970: epoch)
+        }
+        guard !mtimes.isEmpty else { return entries }
+        return entries.map { e in
+            guard let precise = mtimes[e.name] else { return e }
+            var copy = e
+            copy.modified = precise
+            return copy
+        }
     }
 
     /// 设备端文件/目录总字节数（目录递归求和），用作下载进度分母
@@ -1649,6 +1777,52 @@ final class AppModel: ObservableObject {
     /// 应用列表排序字段与方向（@State 在 CLT 工具链不可用，放模型）
     @Published var appSortField: AppSortField = .name
     @Published var appSortAscending = true
+
+    /// 文件视图按体积排序（两侧独立）。nil = 默认顺序（ls/Finder 原始序）。
+    /// 点 Size 表头：首次降序（大文件在前），再点翻转；文件夹恒排顶部（不算体积）。
+    @Published var macSizeSortAscending: Bool? = nil
+    @Published var androidSizeSortAscending: Bool? = nil
+
+    func toggleMacSizeSort() {
+        if let asc = macSizeSortAscending {
+            macSizeSortAscending = !asc
+        } else {
+            macSizeSortAscending = false   // 首次：降序，大文件在前
+        }
+        reloadMacEntries()
+    }
+
+    func toggleAndroidSizeSort() {
+        if let asc = androidSizeSortAscending {
+            androidSizeSortAscending = !asc
+        } else {
+            androidSizeSortAscending = false
+        }
+        reloadAndroidEntries()
+    }
+
+    /// 文件列表按体积排序：文件夹恒排顶部（不算体积，内部按名称序），
+    /// 文件按 size 升/降序；同体积按名称稳定排序。nil 时保持原顺序。
+    private func sortedBySize(_ entries: [FileEntry], ascending: Bool?) -> [FileEntry] {
+        guard let ascending else { return entries }
+        return entries.sorted { a, b in
+            // 文件夹恒排顶部（不做文件夹体积计算），内部按名称序；
+            // 升降序只作用于文件区。
+            if a.isDirectory != b.isDirectory { return a.isDirectory }
+            if a.isDirectory {
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+            switch (a.size, b.size) {
+            case let (x?, y?):
+                if x != y { return ascending ? x < y : x > y }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            case (_?, nil): return true    // 有体积的在前，无体积文件沉底
+            case (nil, _?): return false
+            case (nil, nil):
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+        }
+    }
     /// 仅显示第三方（User）安装的应用
     @Published var showUserAppsOnly = false
     /// 应用卸载/启动的进行中状态（按包名标记，避免重复点击）
@@ -1881,6 +2055,82 @@ final class AppModel: ObservableObject {
                     self.presentAlert(L.s("delete.partialFail"), failures.joined(separator: "\n"))
                 }
             }
+        }
+    }
+
+    /// Android 侧文件重命名：恰好选中一个条目时可用。
+    /// 弹输入框（预填现名）→ 校验（非空/非法字符/同名）→ 设备端 mv → 刷新并保持选中。
+    func renameAndroidSelection() {
+        guard deviceStatus.isConnected else {
+            presentAlert(L.s("device.disconnected"), L.s("error.connectDevice"))
+            return
+        }
+        let selected = androidEntries.filter { androidSelection.contains($0.name) }
+        guard selected.count == 1, let entry = selected.first else { return }
+        guard let newName = promptRenameName(current: entry.name,
+                                             existing: Set(androidEntries.map(\.name))) else { return }
+        guard let adb = ADB.findExecutable(),
+              let device = try? ADB.resolveDevice(adb) else {
+            presentAlert(L.s("error.deviceUnavailable"), L.s("error.refreshRetry"))
+            return
+        }
+        let from = joinPath(androidPath, entry.name)
+        let to = joinPath(androidPath, newName)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var message: String?
+            do {
+                try ADB.rename(adb, serial: device.serial, from: from, to: to)
+            } catch {
+                message = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let message {
+                    self.presentAlert(L.s("rename.failed"), message)
+                } else {
+                    // 刷新后选中改名的条目，保持操作上下文
+                    self.androidSelection = [newName]
+                    self.refreshAndroid()
+                }
+            }
+        }
+    }
+
+    /// 重命名输入弹窗：预填现名并全选，校验循环（复用新建文件夹的文案与规则）。
+    /// 名称未变化时直接返回 nil（无操作，不弹错误）。
+    private func promptRenameName(current: String, existing: Set<String>) -> String? {
+        var lastInput = current
+        var problem: String?
+        while true {
+            let alert = NSAlert()
+            alert.messageText = L.s("action.rename")
+            alert.informativeText = problem ?? L.s("rename.prompt")
+            alert.addButton(withTitle: L.s("action.rename"))
+            alert.addButton(withTitle: L.s("action.cancel"))
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+            field.stringValue = lastInput
+            alert.accessoryView = field
+            NSApp.activate(ignoringOtherApps: true)
+            alert.window.initialFirstResponder = field
+            // 全选现名，直接输入即可替换
+            field.currentEditor()?.selectAll(nil)
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            lastInput = name
+            if name == current { return nil }   // 未改名：无操作
+            if name.isEmpty {
+                problem = L.s("newFolder.errEmpty")
+                continue
+            }
+            if name == "." || name == ".." || name.contains("/") {
+                problem = L.s("newFolder.errInvalid")
+                continue
+            }
+            if existing.contains(name) {
+                problem = L.f("newFolder.errExistsFormat", name)
+                continue
+            }
+            return name
         }
     }
 
@@ -2141,7 +2391,7 @@ final class AppModel: ObservableObject {
                 guard let self, self.macToken == token else { return }
                 self.macPath = path
                 self.macAllEntries = result
-                self.macEntries = self.visibleMacEntries(result)
+                self.macEntries = self.sortedBySize(self.visibleMacEntries(result), ascending: self.macSizeSortAscending)
                 self.macSelection = []
                 self.macError = loadError
                 self.macLoading = false
@@ -2170,7 +2420,7 @@ final class AppModel: ObservableObject {
     }
 
     private func reloadMacEntries() {
-        macEntries = visibleMacEntries(macAllEntries)
+        macEntries = sortedBySize(visibleMacEntries(macAllEntries), ascending: macSizeSortAscending)
         // 移除已不可见条目的选中态，避免对隐藏项误操作
         let visible = Set(macEntries.map(\.name))
         macSelection = macSelection.intersection(visible)
@@ -2178,7 +2428,7 @@ final class AppModel: ObservableObject {
 
     /// Android 侧：切换隐藏开关时按缓存重算可见条目，并清掉对隐藏项的选中
     private func reloadAndroidEntries() {
-        androidEntries = visibleAndroidEntries(androidAllEntries)
+        androidEntries = sortedBySize(visibleAndroidEntries(androidAllEntries), ascending: androidSizeSortAscending)
         let visible = Set(androidEntries.map(\.name))
         androidSelection = androidSelection.intersection(visible)
     }
@@ -2373,7 +2623,7 @@ final class AppModel: ObservableObject {
                 if let entries {
                     self.androidPath = path
                     self.androidAllEntries = entries
-                    self.androidEntries = self.visibleAndroidEntries(entries)
+                    self.androidEntries = self.sortedBySize(self.visibleAndroidEntries(entries), ascending: self.androidSizeSortAscending)
                     self.androidSelection = []
                     self.androidError = nil
                     UserDefaults.standard.set(path, forKey: "LastAndroidPath")
@@ -2462,7 +2712,7 @@ final class AppModel: ObservableObject {
                 if let entries {
                     self.androidPath = path
                     self.androidAllEntries = entries
-                    self.androidEntries = self.visibleAndroidEntries(entries)
+                    self.androidEntries = self.sortedBySize(self.visibleAndroidEntries(entries), ascending: self.androidSizeSortAscending)
                     self.androidSelection = []
                     self.androidError = nil
                     UserDefaults.standard.set(path, forKey: "LastAndroidPath")
@@ -2673,6 +2923,143 @@ final class AppModel: ObservableObject {
             totalBytes: app.sizeBytes ?? 0, isDirectory: false)
         transfers.enqueue([item])
     }
+
+    // MARK: - Android 截图
+
+    /// 截图忙碌标志：防止重复点击；工具栏按钮据此显示进度
+    @Published var screenshotBusy = false
+
+    /// 截图默认保存目录（设置 ▸ 通用可改）。nil/空 = 未设置，截图时弹保存面板。
+    /// 路径已失效（目录被删/移动）时同样回退保存面板，不静默失败。
+    @Published var screenshotSaveDir: String? = UserDefaults.standard.string(forKey: "ScreenshotSaveDir") {
+        didSet {
+            guard screenshotSaveDir != oldValue else { return }
+            if let dir = screenshotSaveDir, !dir.isEmpty {
+                UserDefaults.standard.set(dir, forKey: "ScreenshotSaveDir")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "ScreenshotSaveDir")
+            }
+        }
+    }
+
+    /// 主界面内嵌 toast 文案（非弹窗）；nil = 不显示。
+    /// 展示 3s 后自动消失；新 toast 会顶掉旧的。
+    @Published var toastMessage: String? = nil
+    private var toastToken = UUID()
+
+    func showToast(_ message: String) {
+        let token = UUID()
+        toastToken = token
+        withAnimation(.easeOut(duration: 0.2)) { toastMessage = message }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            guard let self, self.toastToken == token else { return }
+            withAnimation(.easeIn(duration: 0.3)) { self.toastMessage = nil }
+        }
+    }
+
+    /// 截取 Android 屏幕并保存到 Mac（设备端不留任何文件）。
+    /// 已设置默认保存目录且有效 → 直接保存 + 主界面 toast 反馈（零弹窗）；
+    /// 未设置或目录失效 → 弹保存面板选位置（原逻辑），成功后 Finder 中显示。
+    /// 截图优先 `exec-out screencap -p` 直传（无设备端落盘，新设备最快路径）；
+    /// 部分旧 ROM 会在 stdout 混入调试文本，按 PNG 魔数切片修复；
+    /// 仍失败则回退「设备临时文件 + pull + 删除」，确保设备端零残留。
+    func takeAndroidScreenshot() {
+        guard !screenshotBusy else { return }
+        guard deviceStatus.isConnected else {
+            presentAlert(L.s("device.disconnected"), L.s("error.connectDevice"))
+            return
+        }
+        guard let adb = ADB.findExecutable(),
+              let device = try? ADB.resolveDevice(adb) else {
+            presentAlert(L.s("error.deviceUnavailable"), L.s("error.refreshRetry"))
+            return
+        }
+
+        // 文件名：Screenshot_yyyyMMdd_HHmmss.png（本地时区，补零）
+        let nameFmt = DateFormatter()
+        nameFmt.locale = Locale(identifier: "en_US_POSIX")
+        nameFmt.dateFormat = "yyyyMMdd_HHmmss"
+        let fileName = "Screenshot_\(nameFmt.string(from: Date())).png"
+
+        // 默认目录有效 → 免弹窗直存；否则走保存面板
+        let fm = FileManager.default
+        var defaultDirIsDir: ObjCBool = false
+        let destURL: URL
+        let usedDefaultDir: Bool
+        if let dir = screenshotSaveDir, !dir.isEmpty,
+           fm.fileExists(atPath: dir, isDirectory: &defaultDirIsDir), defaultDirIsDir.boolValue {
+            destURL = URL(fileURLWithPath: dir).appendingPathComponent(fileName)
+            usedDefaultDir = true
+        } else {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = fileName
+            panel.allowedContentTypes = [.png]
+            panel.canCreateDirectories = true
+            NSApp.activate(ignoringOtherApps: true)
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            destURL = url
+            usedDefaultDir = false
+        }
+
+        screenshotBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let png = Self.captureScreenPNG(adb: adb, serial: device.serial)
+            var writeError: String? = nil
+            if let png {
+                do {
+                    try png.write(to: destURL, options: .atomic)
+                } catch {
+                    writeError = error.localizedDescription
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.screenshotBusy = false
+                if png == nil {
+                    self.presentAlert(L.s("screenshot.failed"), L.s("screenshot.failedHint"))
+                } else if let writeError {
+                    self.presentAlert(L.s("screenshot.failed"), writeError)
+                } else {
+                    // 保存目录正是 Mac 栏当前目录时刷新，新文件立即可见
+                    if destURL.deletingLastPathComponent().path == self.macPath {
+                        self.refreshMac()
+                    }
+                    if usedDefaultDir {
+                        // 免弹窗流程：主界面 toast 反馈，不打断操作
+                        self.showToast(L.f("screenshot.savedFormat", destURL.lastPathComponent))
+                    } else {
+                        // 面板流程：Finder 中定位并高亮
+                        NSWorkspace.shared.activateFileViewerSelecting([destURL])
+                    }
+                }
+            }
+        }
+    }
+
+    /// 后台线程执行：截取屏幕返回 PNG 数据；两条路径都失败返回 nil。
+    private static func captureScreenPNG(adb: String, serial: String) -> Data? {
+        // 路径 1：exec-out 直传（设备端零落盘）
+        if let r = try? runProcessData(adb, ["-s", serial, "exec-out", "screencap", "-p"]),
+           r.exitCode == 0, let png = extractPNG(from: r.stdout) {
+            return png
+        }
+        // 路径 2：设备临时文件 + pull + 删除（兼容输出损坏的旧 ROM）
+        let tmpRemote = "/data/local/tmp/.macdroid_screenshot_\(Int(Date().timeIntervalSince1970)).png"
+        let tmpLocal = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macdroid_screenshot_\(UUID().uuidString).png")
+        defer {
+            // 无论成败都清理：设备临时文件 + Mac 临时文件，两端零残留
+            _ = try? runProcess(adb, ["-s", serial, "shell", "rm", "-f", quotedShellPath(tmpRemote)])
+            try? FileManager.default.removeItem(at: tmpLocal)
+        }
+        guard let cap = try? runProcess(adb, ["-s", serial, "shell", "screencap", "-p", quotedShellPath(tmpRemote)]),
+              cap.exitCode == 0,
+              let pull = try? runProcess(adb, ["-s", serial, "pull", tmpRemote, tmpLocal.path]),
+              pull.exitCode == 0,
+              let data = try? Data(contentsOf: tmpLocal),
+              let png = extractPNG(from: data) else { return nil }
+        return png
+    }
 }
 
 // MARK: - 设置：adb 路径
@@ -2695,7 +3082,7 @@ struct SettingsView: View {
                 .padding(.vertical, 10)
         }
         // 收起态也需保证上方 Form 完整显示（约 480pt），否则「手動指定」卡片底部被裁
-        .frame(width: 620, height: model.guideExpanded ? 690 : 520)
+        .frame(width: 620, height: model.guideExpanded ? 730 : 560)
         .focusEffectDisabled()
         // 语言切换后重建，使本窗口内文案重新取值
         .id(model.languageRevision)
@@ -2728,6 +3115,45 @@ struct GeneralSettingsSection: View {
                 Text(L.s("menu.showHidden"))
             }
             .toggleStyle(.switch)
+
+            // 截图默认保存目录：已设置则截图免弹窗直存；清除后回到每次选位置
+            LabeledContent {
+                HStack(spacing: 8) {
+                    if let dir = model.screenshotSaveDir, !dir.isEmpty {
+                        Text((dir as NSString).abbreviatingWithTildeInPath)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(dir)
+                        Button(L.s("action.clear")) {
+                            model.screenshotSaveDir = nil
+                        }
+                        .controlSize(.small)
+                    } else {
+                        Text(L.s("settings.screenshotDirUnset"))
+                            .font(.callout)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Button(L.s("action.choose")) {
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = false
+                        panel.canChooseDirectories = true
+                        panel.canCreateDirectories = true
+                        panel.prompt = L.s("action.choose")
+                        if panel.runModal() == .OK, let url = panel.url {
+                            model.screenshotSaveDir = url.path
+                        }
+                    }
+                    .controlSize(.small)
+                }
+            } label: {
+                Label {
+                    Text(L.s("settings.screenshotDir"))
+                } icon: {
+                    Image(systemName: "camera.viewfinder")
+                }
+            }
         } header: {
             Text(L.s("settings.general"))
         }
@@ -2931,6 +3357,26 @@ struct ContentView: View {
         // 仅作用于主窗口内容，弹窗（NSOpenPanel / NSAlert）的输入焦点不受影响。
         .focusEffectDisabled()
         .frame(minWidth: 860, minHeight: 560)
+        // 内嵌 toast：截图保存成功等轻反馈，3s 自动消失，不打断操作
+        .overlay(alignment: .bottom) {
+            if let toast = model.toastMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(toast)
+                        .font(.callout)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule().fill(.regularMaterial)
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+                )
+                .padding(.bottom, 44)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .allowsHitTesting(false)
+            }
+        }
     }
 
     private var appVersion: String {
@@ -3068,7 +3514,9 @@ struct ContentView: View {
                     title: L.s("action.showInFinder"), symbol: Self.finderSymbol,
                     isEnabled: true,
                     perform: { model.showMacInFinder() })
-            ]
+            ],
+            fileSizeSortAscending: model.macSizeSortAscending,
+            onToggleSizeSort: { model.toggleMacSizeSort() }
         )
     }
 
@@ -3104,11 +3552,17 @@ struct ContentView: View {
             showsSetupGuide: model.deviceStatus.needsSetupGuide,
             guideExpanded: $model.guideExpanded,
             onOpenSettings: { SettingsWindow.show(model: model) },
+            onScreenshot: { model.takeAndroidScreenshot() },
+            screenshotBusy: model.screenshotBusy,
             actions: model.androidPaneMode == .files ? [
                 PaneAction(
                     title: L.s("action.download"), symbol: "arrow.down.doc",
                     isEnabled: !model.androidSelection.isEmpty && model.deviceStatus.isConnected,
                     perform: { model.downloadSelection() }),
+                PaneAction(
+                    title: L.s("action.rename"), symbol: "pencil",
+                    isEnabled: model.androidSelection.count == 1 && model.deviceStatus.isConnected,
+                    perform: { model.renameAndroidSelection() }),
                 PaneAction(
                     title: L.s("action.newFolder"), symbol: "folder.badge.plus",
                     isEnabled: model.deviceStatus.isConnected,
@@ -3142,6 +3596,8 @@ struct ContentView: View {
             onRefreshApps: { model.refreshAndroidApps() },
             appSort: (field: model.appSortField, ascending: model.appSortAscending),
             onSortApps: { model.toggleAppSort($0) },
+            fileSizeSortAscending: model.androidSizeSortAscending,
+            onToggleSizeSort: { model.toggleAndroidSizeSort() },
             userOnlyToggle: (
                 isOn: model.showUserAppsOnly,
                 perform: { model.showUserAppsOnly.toggle() }),
@@ -3555,6 +4011,9 @@ struct FilePaneView: View {
     /// 安装引导展开状态（仅 Android 栏传入）
     var guideExpanded: Binding<Bool>? = nil
     var onOpenSettings: (() -> Void)? = nil
+    /// 仅 Android 栏提供：截图按钮（nil 时不显示）；busy 时按钮转进度圈
+    var onScreenshot: (() -> Void)? = nil
+    var screenshotBusy = false
     let actions: [PaneAction]
     /// 仅 Android 栏提供：文件/应用视图切换（nil 时不显示切换器）
     var paneMode: (current: AndroidPaneMode, switchTo: (AndroidPaneMode) -> Void)? = nil
@@ -3576,6 +4035,9 @@ struct FilePaneView: View {
     var appSort: (field: AppSortField, ascending: Bool)? = nil
     /// 仅应用视图：点击表头切换排序
     var onSortApps: ((AppSortField) -> Void)? = nil
+    /// 文件视图：Size 排序状态（nil = 默认顺序）与点击回调
+    var fileSizeSortAscending: Bool? = nil
+    var onToggleSizeSort: (() -> Void)? = nil
     /// 仅应用视图：仅显示第三方应用开关（isOn + perform）
     var userOnlyToggle: (isOn: Bool, perform: () -> Void)? = nil
     /// 仅应用视图：仅第三方过滤开关状态（读取用）
@@ -3655,6 +4117,18 @@ struct FilePaneView: View {
                     }
                     IconButton(symbol: "arrow.clockwise", help: L.s("tooltip.refresh"),
                                isDisabled: isLoading, action: onRefresh)
+                    // 截图：截取 Android 屏幕保存到 Mac（两种视图都显示）
+                    if let onScreenshot {
+                        if screenshotBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 22, height: 20)
+                        } else {
+                            IconButton(symbol: "camera.viewfinder",
+                                       help: L.s("screenshot.button"),
+                                       action: onScreenshot)
+                        }
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
@@ -3680,6 +4154,18 @@ struct FilePaneView: View {
                     IconButton(symbol: "arrow.clockwise", help: L.s("tooltip.refresh"),
                                isDisabled: appsIsLoading,
                                action: { onRefreshApps?() ?? onRefresh() })
+                    // 截图：应用视图同样提供
+                    if let onScreenshot {
+                        if screenshotBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 22, height: 20)
+                        } else {
+                            IconButton(symbol: "camera.viewfinder",
+                                       help: L.s("screenshot.button"),
+                                       action: onScreenshot)
+                        }
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 8)
@@ -3693,8 +4179,30 @@ struct FilePaneView: View {
                         .frame(width: FileListLayout.iconWidth, height: 1)
                     Text(L.s("column.name"))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(L.s("column.size"))
-                        .frame(width: FileListLayout.sizeWidth, alignment: .leading)
+                    // Size 表头可点击排序：首次降序（大文件在前），再点翻转。
+                    // 两个布局要点：
+                    // 1) label 内部 maxWidth:.infinity + leading——Button 默认把
+                    //    label 在自身 bounds 内居中，外层 frame(alignment:.leading)
+                    //    只对齐 Button 整体，管不到内部；不撑满就会右偏 ~(60-内容)/2。
+                    // 2) 箭头固定 8pt 槽位常驻（未排序时透明占位），排序切换时
+                    //    文字起点不动。
+                    Button {
+                        onToggleSizeSort?()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(L.s("column.size"))
+                                .fixedSize()
+                            Image(systemName: (fileSizeSortAscending ?? false) ? "arrow.up" : "arrow.down")
+                                .font(.system(size: 8, weight: .bold))
+                                .opacity(fileSizeSortAscending == nil ? 0 : 1)
+                                .frame(width: 8)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .frame(width: FileListLayout.sizeWidth, alignment: .leading)
                     Text(L.s("column.modified"))
                         .frame(width: FileListLayout.dateWidth, alignment: .leading)
                 }
@@ -4001,7 +4509,9 @@ enum FileListLayout {
     /// 列间距
     static let spacing: CGFloat = 8
     static let sizeWidth: CGFloat = 60
-    static let dateWidth: CGFloat = 150
+    /// 修改时间列宽：yyyy-MM-dd HH:mm:ss 最宽数字组合实测 109.8pt（caption 10pt），
+    /// 留 8pt 余量取 118；富余宽度让给名称弹性列。
+    static let dateWidth: CGFloat = 118
 }
 
 /// 行点击：用 NSView 直接接收 mouseDown，命中由 hitTest 决定，

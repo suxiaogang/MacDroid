@@ -159,3 +159,14 @@
 "apps.copyPackage" = "패키지 이름 복사";
 "apps.userOnly" = "서드파티만";
 "apps.userOnlyHint" = "사용자가 설치한 앱만 표시";
+
+/* 截图 */
+"screenshot.button" = "기기 화면을 캡처하여 Mac에 저장";
+"screenshot.failed" = "스크린샷 실패";
+"screenshot.failedHint" = "기기에서 화면을 캡처할 수 없습니다. 기기 잠금이 해제되고 adb 연결이 정상인지 확인한 후 다시 시도하세요.";
+"settings.screenshotDir" = "스크린샷 저장 위치";
+"settings.screenshotDirUnset" = "설정 안 됨 (매번 저장 위치 선택)";
+"screenshot.savedFormat" = "스크린샷 저장됨: %@";
+"action.rename" = "이름 변경";
+"rename.prompt" = "새 이름";
+"rename.failed" = "이름 변경 실패";

@@ -63,3 +63,6 @@ fastlane/test_output
 
 MacDroid.app/
 *.dmg
+
+.box-agent/
+.box-agent-scratch/

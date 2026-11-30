@@ -91,6 +91,10 @@ KEY_MAP = {
     "已存在同名条目：%@": ("newFolder.errExistsFormat", "Already exists: %@"),
     "无法创建文件夹": ("error.createFolder", "Cannot create folder"),
     "无法创建文件夹：%@": ("error.createFolderPathFormat", "Cannot create folder: %@"),
+    # 重命名
+    "重命名": ("action.rename", "Rename"),
+    "新名称": ("rename.prompt", "New name"),
+    "重命名失败": ("rename.failed", "Rename failed"),
     # 删除确认
     "移到废纸篓？": ("delete.trashTitle", "Move to Trash?"),
     "永久删除？": ("delete.foreverTitle", "Delete Permanently?"),
@@ -172,6 +176,33 @@ KEY_MAP = {
     "复制包名": ("apps.copyPackage", "Copy package name"),
     "仅第三方": ("apps.userOnly", "User apps only"),
     "只显示第三方（用户）安装的应用": ("apps.userOnlyHint", "Show only user-installed apps"),
+    # 应用详情 / 导出（历史遗漏，从各语言翻译表回填）
+    "详情": ("apps.details", "Details"),
+    "应用详情": ("apps.details.title", "App Details"),
+    "最低 SDK": ("apps.details.minSdk", "Min SDK"),
+    "目标 SDK": ("apps.details.targetSdk", "Target SDK"),
+    "权限": ("apps.details.permissions", "Permissions"),
+    "无法获取详情": ("apps.details.notAvailable", "Details not available"),
+    "导出 APK": ("apps.export", "Export APK"),
+    "导出全部 APK": ("apps.exportAll", "Export All APKs"),
+    "无法导出 APK": ("apps.exportFailed", "Cannot Export APK"),
+    "无 APK 路径": ("apps.exportNoPath", "No APK path available"),
+    "无法获取 %@ 的 APK 路径": ("apps.exportNoPathFormat", "No APK path for %@"),
+    "主目录": ("tooltip.goRoot", "Home"),
+    # 截图
+    "截取设备屏幕并保存到 Mac": ("screenshot.button", "Capture device screen and save to Mac"),
+    "截图失败": ("screenshot.failed", "Screenshot failed"),
+    "无法从设备获取屏幕截图，请确认设备已解锁且 adb 连接正常后重试。": ("screenshot.failedHint", "Could not capture the device screen. Make sure the device is unlocked and the adb connection is healthy, then try again."),
+    "截图保存位置": ("settings.screenshotDir", "Screenshot save location"),
+    "未设置（每次截图时选择）": ("settings.screenshotDirUnset", "Not set (choose each time)"),
+    "截图已保存：%@": ("screenshot.savedFormat", "Screenshot saved: %@"),
+}
+
+# 同文案多 key 别名：KEY_MAP 以中文原文为键无法表达一对多，
+# 这里登记「主 key → 别名 key」，gen 时按主 key 的文案复制生成。
+KEY_ALIASES = {
+    "apps.packageName": ["apps.details.package"],   # 包名（列表表头 / 详情字段）
+    "settings.version": ["apps.details.version"],   # 版本（设置 / 详情字段）
 }
 
 
@@ -227,6 +258,9 @@ def parse_strings(path: Path):
 
 def cmd_check():
     expected = {k for k, _ in KEY_MAP.values()}
+    # 别名 key 同样合法（同文案多 key，见 KEY_ALIASES）
+    for aliases in KEY_ALIASES.values():
+        expected.update(aliases)
     ok = True
 
     # 防线 1：KEY_MAP 以中文原文为字典键，重复文本会被 Python 静默覆盖，
@@ -295,6 +329,16 @@ def cmd_gen():
     """重新生成基础语言（zh-Hans / en）字符串表。
     其余语言为人工翻译维护，gen 不覆盖；用 check 校验完整性。"""
     rows = sorted(KEY_MAP.items(), key=lambda kv: kv[1][0])
+    # 展开别名 key（同文案多 key），与主 key 一起排序输出
+    by_key = {v[0]: (zh, v[1]) for zh, v in KEY_MAP.items()}
+    alias_rows = []
+    for main_key, aliases in KEY_ALIASES.items():
+        if main_key not in by_key:
+            continue
+        zh, en = by_key[main_key]
+        for a in aliases:
+            alias_rows.append((zh, (a, en)))
+    rows = sorted(rows + alias_rows, key=lambda kv: kv[1][0])
     for lang, idx in (("zh-Hans", 0), ("en", 1)):
         d = RES / f"{lang}.lproj"
         d.mkdir(parents=True, exist_ok=True)

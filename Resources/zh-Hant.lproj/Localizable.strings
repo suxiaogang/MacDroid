@@ -159,3 +159,14 @@
 "apps.copyPackage" = "複製套件名稱";
 "apps.userOnly" = "僅第三方";
 "apps.userOnlyHint" = "只顯示使用者安裝的應用程式";
+
+/* 截图 */
+"screenshot.button" = "擷取裝置螢幕並儲存到 Mac";
+"screenshot.failed" = "擷圖失敗";
+"screenshot.failedHint" = "無法從裝置取得螢幕擷圖，請確認裝置已解鎖且 adb 連線正常後重試。";
+"settings.screenshotDir" = "擷圖儲存位置";
+"settings.screenshotDirUnset" = "未設定（每次擷圖時選擇）";
+"screenshot.savedFormat" = "擷圖已儲存：%@";
+"action.rename" = "重新命名";
+"rename.prompt" = "新名稱";
+"rename.failed" = "重新命名失敗";

@@ -159,3 +159,14 @@
 "apps.copyPackage" = "Copier le nom du paquet";
 "apps.userOnly" = "Applications utilisateur";
 "apps.userOnlyHint" = "Afficher uniquement les applications installées par l'utilisateur";
+
+/* 截图 */
+"screenshot.button" = "Capturer l'écran de l'appareil et l'enregistrer sur le Mac";
+"screenshot.failed" = "Échec de la capture d'écran";
+"screenshot.failedHint" = "Impossible de capturer l'écran de l'appareil. Vérifiez que l'appareil est déverrouillé et que la connexion adb fonctionne, puis réessayez.";
+"settings.screenshotDir" = "Emplacement des captures d'écran";
+"settings.screenshotDirUnset" = "Non défini (choisir à chaque fois)";
+"screenshot.savedFormat" = "Capture d'écran enregistrée : %@";
+"action.rename" = "Renommer";
+"rename.prompt" = "Nouveau nom";
+"rename.failed" = "Échec du renommage";

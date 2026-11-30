@@ -159,3 +159,14 @@
 "apps.copyPackage" = "Paketnamen kopieren";
 "apps.userOnly" = "Nur Drittanbieter";
 "apps.userOnlyHint" = "Nur vom Benutzer installierte Apps anzeigen";
+
+/* 截图 */
+"screenshot.button" = "Gerätebildschirm aufnehmen und auf dem Mac speichern";
+"screenshot.failed" = "Screenshot fehlgeschlagen";
+"screenshot.failedHint" = "Der Bildschirm konnte nicht vom Gerät aufgenommen werden. Stellen Sie sicher, dass das Gerät entsperrt und die adb-Verbindung in Ordnung ist, und versuchen Sie es erneut.";
+"settings.screenshotDir" = "Screenshot-Speicherort";
+"settings.screenshotDirUnset" = "Nicht festgelegt (jedes Mal auswählen)";
+"screenshot.savedFormat" = "Screenshot gespeichert: %@";
+"action.rename" = "Umbenennen";
+"rename.prompt" = "Neuer Name";
+"rename.failed" = "Umbenennen fehlgeschlagen";
