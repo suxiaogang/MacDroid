@@ -170,3 +170,16 @@
 "action.rename" = "重新命名";
 "rename.prompt" = "新名稱";
 "rename.failed" = "重新命名失敗";
+
+/* 常用目录 */
+"tooltip.quickDirs" = "常用目錄";
+"quick.downloads" = "下載";
+"quick.documents" = "文件";
+"quick.desktop" = "桌面";
+"quick.pictures" = "圖片";
+"quick.music" = "音樂";
+"quick.movies" = "影片";
+"quick.icloud" = "iCloud 雲碟";
+"quick.camera" = "相機照片";
+"quick.dcim" = "相簿";
+"quick.screenshots" = "擷圖";

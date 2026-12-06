@@ -122,6 +122,16 @@
 "pane.emptyDir" = "Empty Folder";
 "pane.filesTab" = "Files";
 "panel.chooseFolder" = "Choose Folder";
+"quick.camera" = "Camera";
+"quick.dcim" = "DCIM";
+"quick.desktop" = "Desktop";
+"quick.documents" = "Documents";
+"quick.downloads" = "Downloads";
+"quick.icloud" = "iCloud Drive";
+"quick.movies" = "Movies";
+"quick.music" = "Music";
+"quick.pictures" = "Pictures";
+"quick.screenshots" = "Screenshots";
 "rename.failed" = "Rename failed";
 "rename.prompt" = "New name";
 "screenshot.button" = "Capture device screen and save to Mac";
@@ -161,6 +171,7 @@
 "tooltip.goUp" = "Parent Folder";
 "tooltip.hideHidden" = "Hide Hidden Items (⌘⇧.)";
 "tooltip.open" = "Double-click to open";
+"tooltip.quickDirs" = "Quick access";
 "tooltip.refresh" = "Refresh";
 "tooltip.showHidden" = "Show Hidden Items (⌘⇧.)";
 "transfer.failed" = "Transfer failed";

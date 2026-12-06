@@ -170,3 +170,16 @@
 "action.rename" = "Umbenennen";
 "rename.prompt" = "Neuer Name";
 "rename.failed" = "Umbenennen fehlgeschlagen";
+
+/* 常用目录 */
+"tooltip.quickDirs" = "Schnellzugriff";
+"quick.downloads" = "Downloads";
+"quick.documents" = "Dokumente";
+"quick.desktop" = "Schreibtisch";
+"quick.pictures" = "Bilder";
+"quick.music" = "Musik";
+"quick.movies" = "Filme";
+"quick.icloud" = "iCloud Drive";
+"quick.camera" = "Kamera";
+"quick.dcim" = "DCIM";
+"quick.screenshots" = "Screenshots";

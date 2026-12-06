@@ -914,6 +914,39 @@ enum ADB {
         }
     }
 
+    /// 探测 Android 常用目录哪些真实存在（一条 shell 批量 [ -d ]，单次 adb 往返）。
+    /// 不存在的目录不进快捷菜单——不同厂商/用户目录差异大（如无 Screenshots）。
+    static func existingQuickDirs(_ adb: String, serial: String) -> [QuickDir] {
+        let candidates: [(sub: String, symbol: String, key: String)] = [
+            ("Download", "arrow.down.circle", "quick.downloads"),
+            ("DCIM/Camera", "camera", "quick.camera"),
+            ("DCIM", "photo.on.rectangle", "quick.dcim"),
+            ("Pictures/Screenshots", "rectangle.on.rectangle", "quick.screenshots"),
+            ("Pictures", "photo", "quick.pictures"),
+            ("Movies", "video", "quick.movies"),
+            ("Music", "music.note", "quick.music"),
+            ("Documents", "doc", "quick.documents"),
+        ]
+        // 输出 "1 <sub>" / "0 <sub>"，按行解析；路径全为固定常量无注入风险
+        let script = candidates.map { c in
+            "[ -d '/sdcard/\(c.sub)' ] && echo '1 \(c.sub)' || echo '0 \(c.sub)'"
+        }.joined(separator: "; ")
+        guard let r = try? runProcess(adb, ["-s", serial, "shell", script]),
+              !r.stdout.isEmpty else { return [] }
+        var exists = Set<String>()
+        for line in r.stdout.split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 1)
+            if parts.count == 2, parts[0] == "1" {
+                exists.insert(String(parts[1]))
+            }
+        }
+        return candidates.compactMap { c in
+            exists.contains(c.sub)
+                ? QuickDir(symbol: c.symbol, nameKey: c.key, path: "/sdcard/" + c.sub)
+                : nil
+        }
+    }
+
     /// 设备端文件/目录总字节数（目录递归求和），用作下载进度分母
     /// 读取设备存储容量。用 `df -k`（1K 块）避免 -h 的舍入；
     /// 输出列：Filesystem 1K-blocks Used Available Use% Mounted-on
@@ -1779,24 +1812,27 @@ final class AppModel: ObservableObject {
     @Published var appSortAscending = true
 
     /// 文件视图按体积排序（两侧独立）。nil = 默认顺序（ls/Finder 原始序）。
-    /// 点 Size 表头：首次降序（大文件在前），再点翻转；文件夹恒排顶部（不算体积）。
+    /// 点 Size 表头三态循环：默认 → 降序（大文件在前）→ 升序 → 默认；
+    /// 文件夹恒排顶部（不算体积）。
     @Published var macSizeSortAscending: Bool? = nil
     @Published var androidSizeSortAscending: Bool? = nil
 
+    /// 三态循环：默认(nil) → 降序(false) → 升序(true) → 默认(nil)。
+    /// 第三击回到默认顺序（目录原始序），箭头消失——排序可完全撤销。
     func toggleMacSizeSort() {
-        if let asc = macSizeSortAscending {
-            macSizeSortAscending = !asc
-        } else {
-            macSizeSortAscending = false   // 首次：降序，大文件在前
+        switch macSizeSortAscending {
+        case nil:   macSizeSortAscending = false   // 首次：降序，大文件在前
+        case false: macSizeSortAscending = true    // 再点：升序
+        case true:  macSizeSortAscending = nil     // 第三击：回默认
         }
         reloadMacEntries()
     }
 
     func toggleAndroidSizeSort() {
-        if let asc = androidSizeSortAscending {
-            androidSizeSortAscending = !asc
-        } else {
-            androidSizeSortAscending = false
+        switch androidSizeSortAscending {
+        case nil:   androidSizeSortAscending = false
+        case false: androidSizeSortAscending = true
+        case true:  androidSizeSortAscending = nil
         }
         reloadAndroidEntries()
     }
@@ -2282,6 +2318,7 @@ final class AppModel: ObservableObject {
         guard deviceStatus.isConnected else {
             androidStorage = nil
             androidInfo = nil
+            androidQuickDirs = []
             return
         }
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -2289,12 +2326,35 @@ final class AppModel: ObservableObject {
                   let dev = try? ADB.resolveDevice(adb) else { return }
             let storage = ADB.storage(adb, serial: dev.serial)
             let info = ADB.deviceInfo(adb, serial: dev.serial)
+            let dirs = ADB.existingQuickDirs(adb, serial: dev.serial)
             DispatchQueue.main.async {
                 guard let self, self.deviceStatus.isConnected else { return }
                 self.androidStorage = storage
                 self.androidInfo = info
+                self.androidQuickDirs = dirs
             }
         }
+    }
+
+    /// Android 常用目录（探测确认存在后才进菜单，随设备连接/刷新更新）
+    @Published var androidQuickDirs: [QuickDir] = []
+
+    /// Mac 常用目录：固定候选按存在性过滤（iCloud 未启用时自动隐藏）。
+    /// 计算属性即时求值，无需缓存——候选仅 7 个，fileExists 开销可忽略。
+    var macQuickDirs: [QuickDir] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let fm = FileManager.default
+        let candidates: [QuickDir] = [
+            QuickDir(symbol: "arrow.down.circle", nameKey: "quick.downloads", path: home + "/Downloads"),
+            QuickDir(symbol: "doc", nameKey: "quick.documents", path: home + "/Documents"),
+            QuickDir(symbol: "desktopcomputer", nameKey: "quick.desktop", path: home + "/Desktop"),
+            QuickDir(symbol: "photo", nameKey: "quick.pictures", path: home + "/Pictures"),
+            QuickDir(symbol: "music.note", nameKey: "quick.music", path: home + "/Music"),
+            QuickDir(symbol: "video", nameKey: "quick.movies", path: home + "/Movies"),
+            QuickDir(symbol: "icloud", nameKey: "quick.icloud",
+                     path: home + "/Library/Mobile Documents/com~apple~CloudDocs"),
+        ]
+        return candidates.filter { fm.fileExists(atPath: $0.path) }
     }
 
     func enterMacDirectory(_ entry: FileEntry) {
@@ -3472,7 +3532,7 @@ struct ContentView: View {
     private var macPane: some View {
         FilePaneView(
             title: "Mac",
-            subtitle: "",
+            subtitle: model.macPath,
             symbol: "desktopcomputer",
             path: model.macPath,
             rootLabel: L.s("breadcrumb.macRoot"),
@@ -3516,14 +3576,17 @@ struct ContentView: View {
                     perform: { model.showMacInFinder() })
             ],
             fileSizeSortAscending: model.macSizeSortAscending,
-            onToggleSizeSort: { model.toggleMacSizeSort() }
+            onToggleSizeSort: { model.toggleMacSizeSort() },
+            quickDirs: model.macQuickDirs
         )
     }
 
     private var androidPane: some View {
         FilePaneView(
             title: "Android",
-            subtitle: "",
+            subtitle: model.deviceStatus.isConnected
+                ? model.androidPath.replacingOccurrences(of: "/$", with: "", options: .regularExpression)
+                : "",
             symbol: "candybarphone",
             path: model.androidPath,
             rootLabel: L.s("breadcrumb.androidRoot"),
@@ -3598,6 +3661,7 @@ struct ContentView: View {
             onSortApps: { model.toggleAppSort($0) },
             fileSizeSortAscending: model.androidSizeSortAscending,
             onToggleSizeSort: { model.toggleAndroidSizeSort() },
+            quickDirs: model.androidQuickDirs,
             userOnlyToggle: (
                 isOn: model.showUserAppsOnly,
                 perform: { model.showUserAppsOnly.toggle() }),
@@ -3657,6 +3721,102 @@ struct IconButton: View {
         .focusable(false)
         .help(help)
         .onHover { hover.hovering = $0 }
+    }
+}
+
+// MARK: - 常用目录按钮（NSButton + NSMenu 自绘）
+
+/// SwiftUI Menu 的样式会接管 label（吞自绘箭头、覆盖颜色），
+/// 这里用 NSViewRepresentable 包 NSButton：星形 + chevron 图标自绘，
+/// 点击在按钮下方弹出 NSMenu。颜色对齐 IconButtonStyle 的 secondary，
+/// 再降一档透明度，视觉重量低于邻座导航图标。
+struct QuickDirsButton: NSViewRepresentable {
+    let dirs: [QuickDir]
+    let onNavigate: (String) -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton()
+        button.isBordered = false
+        button.title = ""
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 5
+        button.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.showMenu(_:))
+        button.setButtonType(.momentaryChange)
+        button.focusRingType = .none
+        applyImage(to: button)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.dirs = dirs
+        context.coordinator.onNavigate = onNavigate
+        applyImage(to: button)
+    }
+
+    /// 星形(11pt) + chevron(7pt) 合成一张模板图，由 contentTintColor 统一着色。
+    /// 注意不能用 sourceAtop 手工混色：secondaryLabelColor 本身是黑+透明度，
+    /// 混到不透明底图上会把半透明灰烤成纯黑（实测 alpha=1 的黑色）。
+    /// 模板图 + contentTintColor 由 AppKit 正确应用透明度，且自动适配明暗模式。
+    private func applyImage(to button: NSButton) {
+        let starCfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        let chevCfg = NSImage.SymbolConfiguration(pointSize: 7, weight: .semibold)
+        let star = NSImage(systemSymbolName: "star.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(starCfg)
+        let chev = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(chevCfg)
+        let starSize = star?.size ?? NSSize(width: 12, height: 12)
+        let chevSize = chev?.size ?? NSSize(width: 7, height: 5)
+        let gap: CGFloat = 2
+        let total = NSSize(width: starSize.width + gap + chevSize.width,
+                           height: max(starSize.height, chevSize.height))
+        let img = NSImage(size: total, flipped: false) { _ in
+            star?.draw(in: NSRect(x: 0, y: (total.height - starSize.height) / 2,
+                                  width: starSize.width, height: starSize.height))
+            chev?.draw(in: NSRect(x: starSize.width + gap,
+                                  y: (total.height - chevSize.height) / 2,
+                                  width: chevSize.width, height: chevSize.height))
+            return true
+        }
+        img.isTemplate = true
+        button.image = img
+        button.imagePosition = .imageOnly
+        button.contentTintColor = NSColor.secondaryLabelColor.withAlphaComponent(0.75)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(dirs: dirs, onNavigate: onNavigate) }
+
+    final class Coordinator: NSObject {
+        var dirs: [QuickDir]
+        var onNavigate: (String) -> Void
+        private var chosen: QuickDir?
+
+        init(dirs: [QuickDir], onNavigate: @escaping (String) -> Void) {
+            self.dirs = dirs
+            self.onNavigate = onNavigate
+        }
+
+        @objc func showMenu(_ sender: NSButton) {
+            let menu = NSMenu()
+            for dir in dirs {
+                let item = NSMenuItem(title: L.s(dir.nameKey),
+                                      action: #selector(pick(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = dir.path
+                item.image = NSImage(systemSymbolName: dir.symbol, accessibilityDescription: nil)
+                menu.addItem(item)
+            }
+            // 在按钮正下方弹出（NSMenu 坐标：视图左下原点向下偏移）
+            menu.popUp(positioning: nil,
+                       at: NSPoint(x: 0, y: sender.bounds.height + 4),
+                       in: sender)
+        }
+
+        @objc private func pick(_ item: NSMenuItem) {
+            guard let path = item.representedObject as? String else { return }
+            onNavigate(path)
+        }
     }
 }
 
@@ -3971,6 +4131,15 @@ struct PaneAction {
     var perform: () -> Void = {}
 }
 
+/// 常用目录快捷入口：图标 + 本地化键 + 绝对路径。
+/// 候选先按存在性过滤再进菜单，避免点了报错。
+struct QuickDir: Identifiable {
+    let symbol: String
+    let nameKey: String
+    let path: String
+    var id: String { path }
+}
+
 struct FilePaneView: View {
     let title: String
     let subtitle: String
@@ -4038,6 +4207,8 @@ struct FilePaneView: View {
     /// 文件视图：Size 排序状态（nil = 默认顺序）与点击回调
     var fileSizeSortAscending: Bool? = nil
     var onToggleSizeSort: (() -> Void)? = nil
+    /// 文件视图：常用目录快捷菜单（空数组时不显示按钮）
+    var quickDirs: [QuickDir] = []
     /// 仅应用视图：仅显示第三方应用开关（isOn + perform）
     var userOnlyToggle: (isOn: Bool, perform: () -> Void)? = nil
     /// 仅应用视图：仅第三方过滤开关状态（读取用）
@@ -4070,10 +4241,19 @@ struct FilePaneView: View {
                 Text(title)
                     .font(.headline)
                 Spacer()
-                if !subtitle.isEmpty {
+                // 当前真实路径：标题右侧常驻显示（caption2 淡灰等宽感）。
+                // 中段截断保住尾部目录名；hover 提示完整路径；双击复制。
+                // 应用视图无目录概念，不显示。
+                if !subtitle.isEmpty, paneMode?.current != .apps {
                     Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(subtitle)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: 300, alignment: .trailing)
+                        .padding(.trailing, paneMode != nil ? 8 : 0)
                 }
                 // 文件/应用视图切换（仅 Android 栏传入时显示）
                 if let paneMode {
@@ -4099,6 +4279,16 @@ struct FilePaneView: View {
                                help: L.s("tooltip.goRoot"),
                                isDisabled: path == rootTarget,
                                action: { onNavigate(rootTarget) })
+
+                    // 常用目录：下拉菜单直达（下载/文档/iCloud/相册等，已按存在性过滤）。
+                    // SwiftUI Menu 的 borderlessButton 样式会接管 label 渲染
+                    // （吞掉自绘 chevron、覆盖颜色），改用 NSButton+NSMenu 自绘，
+                    // 尺寸/颜色/箭头完全可控。
+                    if !quickDirs.isEmpty {
+                        QuickDirsButton(dirs: quickDirs, onNavigate: onNavigate)
+                            .frame(width: 34, height: 20)
+                            .help(L.s("tooltip.quickDirs"))
+                    }
 
                     BreadcrumbView(path: path, rootLabel: rootLabel,
                                    rootSymbol: rootSymbol, rootTarget: rootTarget,
@@ -4179,12 +4369,12 @@ struct FilePaneView: View {
                         .frame(width: FileListLayout.iconWidth, height: 1)
                     Text(L.s("column.name"))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    // Size 表头可点击排序：首次降序（大文件在前），再点翻转。
+                    // Size 表头可点击排序，三态循环：默认 → 降序 → 升序 → 默认。
                     // 两个布局要点：
                     // 1) label 内部 maxWidth:.infinity + leading——Button 默认把
                     //    label 在自身 bounds 内居中，外层 frame(alignment:.leading)
                     //    只对齐 Button 整体，管不到内部；不撑满就会右偏 ~(60-内容)/2。
-                    // 2) 箭头固定 8pt 槽位常驻（未排序时透明占位），排序切换时
+                    // 2) 箭头固定 8pt 槽位常驻（默认态透明占位），排序切换时
                     //    文字起点不动。
                     Button {
                         onToggleSizeSort?()

@@ -170,3 +170,16 @@
 "action.rename" = "이름 변경";
 "rename.prompt" = "새 이름";
 "rename.failed" = "이름 변경 실패";
+
+/* 常用目录 */
+"tooltip.quickDirs" = "자주 쓰는 폴더";
+"quick.downloads" = "다운로드";
+"quick.documents" = "문서";
+"quick.desktop" = "데스크탑";
+"quick.pictures" = "사진";
+"quick.music" = "음악";
+"quick.movies" = "동영상";
+"quick.icloud" = "iCloud Drive";
+"quick.camera" = "카메라";
+"quick.dcim" = "DCIM";
+"quick.screenshots" = "스크린샷";

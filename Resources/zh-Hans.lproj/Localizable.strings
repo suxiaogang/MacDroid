@@ -122,6 +122,16 @@
 "pane.emptyDir" = "空目录";
 "pane.filesTab" = "文件";
 "panel.chooseFolder" = "选择目录";
+"quick.camera" = "相机照片";
+"quick.dcim" = "相册";
+"quick.desktop" = "桌面";
+"quick.documents" = "文档";
+"quick.downloads" = "下载";
+"quick.icloud" = "iCloud 云盘";
+"quick.movies" = "影片";
+"quick.music" = "音乐";
+"quick.pictures" = "图片";
+"quick.screenshots" = "截图";
 "rename.failed" = "重命名失败";
 "rename.prompt" = "新名称";
 "screenshot.button" = "截取设备屏幕并保存到 Mac";
@@ -161,6 +171,7 @@
 "tooltip.goUp" = "上级目录";
 "tooltip.hideHidden" = "隐藏隐藏项（⌘⇧.）";
 "tooltip.open" = "双击打开";
+"tooltip.quickDirs" = "常用目录";
 "tooltip.refresh" = "刷新";
 "tooltip.showHidden" = "显示隐藏项（⌘⇧.）";
 "transfer.failed" = "传输失败";

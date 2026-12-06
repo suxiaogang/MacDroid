@@ -189,6 +189,18 @@ KEY_MAP = {
     "无 APK 路径": ("apps.exportNoPath", "No APK path available"),
     "无法获取 %@ 的 APK 路径": ("apps.exportNoPathFormat", "No APK path for %@"),
     "主目录": ("tooltip.goRoot", "Home"),
+    # 常用目录快捷菜单
+    "常用目录": ("tooltip.quickDirs", "Quick access"),
+    "下载": ("quick.downloads", "Downloads"),
+    "文档": ("quick.documents", "Documents"),
+    "桌面": ("quick.desktop", "Desktop"),
+    "图片": ("quick.pictures", "Pictures"),
+    "音乐": ("quick.music", "Music"),
+    "影片": ("quick.movies", "Movies"),
+    "iCloud 云盘": ("quick.icloud", "iCloud Drive"),
+    "相机照片": ("quick.camera", "Camera"),
+    "相册": ("quick.dcim", "DCIM"),
+    "截图": ("quick.screenshots", "Screenshots"),
     # 截图
     "截取设备屏幕并保存到 Mac": ("screenshot.button", "Capture device screen and save to Mac"),
     "截图失败": ("screenshot.failed", "Screenshot failed"),

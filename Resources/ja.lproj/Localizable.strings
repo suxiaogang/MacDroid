@@ -170,3 +170,16 @@
 "action.rename" = "名前を変更";
 "rename.prompt" = "新しい名前";
 "rename.failed" = "名前の変更に失敗しました";
+
+/* 常用目录 */
+"tooltip.quickDirs" = "よく使うフォルダ";
+"quick.downloads" = "ダウンロード";
+"quick.documents" = "書類";
+"quick.desktop" = "デスクトップ";
+"quick.pictures" = "ピクチャ";
+"quick.music" = "ミュージック";
+"quick.movies" = "ムービー";
+"quick.icloud" = "iCloud Drive";
+"quick.camera" = "カメラ";
+"quick.dcim" = "DCIM";
+"quick.screenshots" = "スクリーンショット";
