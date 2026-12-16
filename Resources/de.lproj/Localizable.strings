@@ -1,7 +1,6 @@
 /* MacDroid 本地化字符串表 — de（人工翻译维护） */
 /* 键与 zh-Hans 一致；用 tools/i18n.py check 校验 */
 
-"about.detail" = "Android-Gerätedateien mit lokalem adb verwalten.";
 "about.versionFormat" = "Version %@";
 "action.apply" = "Anwenden";
 "action.cancel" = "Abbrechen";
@@ -183,3 +182,41 @@
 "quick.camera" = "Kamera";
 "quick.dcim" = "DCIM";
 "quick.screenshots" = "Screenshots";
+
+/* 无线连接 */
+"wireless.button" = "WLAN";
+"wireless.tooltip" = "Gerät über Wi‑Fi verbinden (adb tcpip)";
+"wireless.title" = "WLAN-Verbindung…";
+"wireless.connect" = "Verbinden";
+"wireless.disconnect" = "WLAN trennen";
+"wireless.confirmUSBFormat" = "Wi‑Fi-IP des Geräts: %@\nTCP-Debugging (Port 5555) wird aktiviert und mit %@ verbunden. Danach können Sie das USB-Kabel abziehen.";
+"wireless.inputPrompt" = "Geräteadresse eingeben (IP oder IP:Port, Standardport 5555)";
+"wireless.errInvalid" = "Ungültiges Adressformat";
+"wireless.noIP" = "Die Wi‑Fi-IP des Geräts konnte nicht ermittelt werden. Prüfen Sie, ob das Gerät mit Wi‑Fi verbunden ist.";
+"wireless.failed" = "WLAN-Verbindung fehlgeschlagen";
+"wireless.errorConnect" = "Verbindung zum Gerät fehlgeschlagen. Prüfen Sie Wi‑Fi und ob TCP-Debugging aktiv ist.";
+"wireless.errorTcpip" = "TCP-Debugging konnte nicht aktiviert werden";
+"wireless.connectedToast" = "Per WLAN verbunden: %@";
+"wireless.disconnectedToast" = "WLAN-Verbindung getrennt";
+"wireless.confirmDisconnectFormat" = "Aktuelle WLAN-Verbindung: %@. Danach wird auf USB zurückgefallen (falls angeschlossen).";
+
+/* 连接指示 */
+"conn.usb" = "USB";
+"conn.usbOn" = "USB verbunden";
+"conn.usbOff" = "USB nicht verbunden";
+
+/* 状态栏连接指示 */
+"status.connected" = "Gerät verbunden";
+"status.disconnected" = "Gerät nicht verbunden";
+
+/* 设备切换 */
+"device.switchTitle" = "Gerät wechseln";
+"device.kindWireless" = "WLAN";
+"device.switchedFormat" = "Gewechselt zu %@";
+
+/* 多台无线 */
+"wireless.fromUsbFormat" = "WLAN über USB aktivieren: %@";
+"wireless.disconnectOneFormat" = "WLAN trennen: %@ (%@)";
+"wireless.enterAddress" = "Per Adresse verbinden…";
+"wireless.reconnectSaved" = "Gespeicherte WLAN-Geräte erneut verbinden";
+"wireless.countFormat" = "%lld WLAN";

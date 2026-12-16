@@ -2,7 +2,6 @@
 /* 由 tools/i18n.py gen 生成，tools/i18n.py check 校验 */
 /* 新增语言：复制本目录为 <lang>.lproj 并翻译等号右侧的值 */
 
-"about.detail" = "Manage Android files using your local adb.";
 "about.versionFormat" = "Version %@";
 "action.apply" = "Apply";
 "action.cancel" = "Cancel";
@@ -64,6 +63,9 @@
 "column.modified" = "Modified";
 "column.name" = "Name";
 "column.size" = "Size";
+"conn.usb" = "USB";
+"conn.usbOff" = "USB not connected";
+"conn.usbOn" = "USB connected";
 "count.itemsFormat" = "%lld items";
 "count.itemsSelectedFormat" = "%lld items · %lld selected";
 "delete.etc" = " and more";
@@ -80,6 +82,9 @@
 "device.detecting" = "Detecting…";
 "device.disconnected" = "No Device";
 "device.error" = "Detection Error";
+"device.kindWireless" = "Wi‑Fi";
+"device.switchTitle" = "Switch device";
+"device.switchedFormat" = "Switched to %@";
 "device.unauthorized" = "Not Authorized";
 "error.adbMissing" = "adb not found. Install it or set the path manually.";
 "error.connectDevice" = "Connect a device and enable USB debugging.";
@@ -160,6 +165,8 @@
 "settings.source" = "Source";
 "settings.title" = "Settings";
 "settings.version" = "Version";
+"status.connected" = "Connected";
+"status.disconnected" = "Disconnected";
 "status.done" = "Done";
 "status.failed" = "Failed";
 "status.loading" = "Loading…";
@@ -179,3 +186,23 @@
 "transfer.running" = "Transferring…";
 "transfer.runningCountFormat" = "Transferring… %lld items";
 "transfer.title" = "Transfers";
+"wireless.button" = "Wireless";
+"wireless.confirmDisconnectFormat" = "Current wireless connection: %@. You'll fall back to USB if it is still plugged in.";
+"wireless.confirmUSBFormat" = "Device Wi‑Fi IP: %@\nTCP debugging (port 5555) will be enabled and connected to %@. You can unplug the USB cable after connecting.";
+"wireless.connect" = "Connect";
+"wireless.connectedToast" = "Connected wirelessly: %@";
+"wireless.countFormat" = "%lld wireless";
+"wireless.disconnect" = "Disconnect Wi‑Fi";
+"wireless.disconnectOneFormat" = "Disconnect %@ (%@)";
+"wireless.disconnectedToast" = "Wireless connection closed";
+"wireless.enterAddress" = "Connect by address…";
+"wireless.errInvalid" = "Invalid address";
+"wireless.errorConnect" = "Could not connect to the device. Check that Wi‑Fi is connected and TCP debugging is enabled.";
+"wireless.errorTcpip" = "Could not enable TCP debugging";
+"wireless.failed" = "Wireless connection failed";
+"wireless.fromUsbFormat" = "Enable wireless via USB: %@";
+"wireless.inputPrompt" = "Enter the device address (IP or IP:port, default port 5555)";
+"wireless.noIP" = "Cannot get the device's Wi‑Fi IP. Make sure the device is connected to Wi‑Fi.";
+"wireless.reconnectSaved" = "Reconnect saved wireless devices";
+"wireless.title" = "Wireless Connection";
+"wireless.tooltip" = "Connect over Wi‑Fi (adb tcpip)";

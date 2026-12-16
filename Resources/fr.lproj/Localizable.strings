@@ -1,7 +1,6 @@
 /* MacDroid 本地化字符串表 — fr（人工翻译维护） */
 /* 键与 zh-Hans 一致；用 tools/i18n.py check 校验 */
 
-"about.detail" = "Gérez les fichiers de l’appareil Android avec adb local.";
 "about.versionFormat" = "Version %@";
 "action.apply" = "Appliquer";
 "action.cancel" = "Annuler";
@@ -183,3 +182,41 @@
 "quick.camera" = "Appareil photo";
 "quick.dcim" = "DCIM";
 "quick.screenshots" = "Captures d'écran";
+
+/* 无线连接 */
+"wireless.button" = "Sans fil";
+"wireless.tooltip" = "Connecter l'appareil via Wi‑Fi (adb tcpip)";
+"wireless.title" = "Connexion sans fil…";
+"wireless.connect" = "Connecter";
+"wireless.disconnect" = "Déconnecter le Wi‑Fi";
+"wireless.confirmUSBFormat" = "IP Wi‑Fi de l'appareil : %@\nLe débogage TCP (port 5555) sera activé et la connexion à %@ établie. Vous pourrez ensuite débrancher le câble USB.";
+"wireless.inputPrompt" = "Adresse de l'appareil (IP ou IP:port, port par défaut 5555)";
+"wireless.errInvalid" = "Format d'adresse invalide";
+"wireless.noIP" = "Impossible d'obtenir l'IP Wi‑Fi de l'appareil. Vérifiez que l'appareil est connecté au Wi‑Fi.";
+"wireless.failed" = "Échec de la connexion sans fil";
+"wireless.errorConnect" = "Impossible de se connecter. Vérifiez le Wi‑Fi et que le débogage TCP est activé.";
+"wireless.errorTcpip" = "Impossible d'activer le débogage TCP";
+"wireless.connectedToast" = "Connecté sans fil : %@";
+"wireless.disconnectedToast" = "Connexion sans fil fermée";
+"wireless.confirmDisconnectFormat" = "Connexion sans fil actuelle : %@. Vous reviendrez à l'USB si branché.";
+
+/* 连接指示 */
+"conn.usb" = "USB";
+"conn.usbOn" = "USB connecté";
+"conn.usbOff" = "USB non connecté";
+
+/* 状态栏连接指示 */
+"status.connected" = "Appareil connecté";
+"status.disconnected" = "Appareil déconnecté";
+
+/* 设备切换 */
+"device.switchTitle" = "Changer d'appareil";
+"device.kindWireless" = "Sans fil";
+"device.switchedFormat" = "Basculé sur %@";
+
+/* 多台无线 */
+"wireless.fromUsbFormat" = "Activer le sans fil via USB : %@";
+"wireless.disconnectOneFormat" = "Déconnecter %@ (%@)";
+"wireless.enterAddress" = "Connecter par adresse…";
+"wireless.reconnectSaved" = "Reconnecter les appareils sans fil enregistrés";
+"wireless.countFormat" = "%lld en sans fil";

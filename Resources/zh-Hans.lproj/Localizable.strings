@@ -2,7 +2,6 @@
 /* 由 tools/i18n.py gen 生成，tools/i18n.py check 校验 */
 /* 新增语言：复制本目录为 <lang>.lproj 并翻译等号右侧的值 */
 
-"about.detail" = "借助本机 adb 管理 Android 设备文件。";
 "about.versionFormat" = "版本 %@";
 "action.apply" = "应用";
 "action.cancel" = "取消";
@@ -64,6 +63,9 @@
 "column.modified" = "修改日期";
 "column.name" = "名称";
 "column.size" = "大小";
+"conn.usb" = "USB";
+"conn.usbOff" = "USB 未连接";
+"conn.usbOn" = "USB 已连接";
 "count.itemsFormat" = "%lld 项";
 "count.itemsSelectedFormat" = "%lld 项 · 已选 %lld";
 "delete.etc" = " 等";
@@ -80,6 +82,9 @@
 "device.detecting" = "检测中…";
 "device.disconnected" = "未连接设备";
 "device.error" = "检测出错";
+"device.kindWireless" = "无线";
+"device.switchTitle" = "切换设备";
+"device.switchedFormat" = "已切换到 %@";
 "device.unauthorized" = "设备未授权";
 "error.adbMissing" = "未找到 adb，请安装或手动指定路径。";
 "error.connectDevice" = "请连接设备并开启 USB 调试。";
@@ -160,6 +165,8 @@
 "settings.source" = "来源";
 "settings.title" = "设置";
 "settings.version" = "版本";
+"status.connected" = "设备已连接";
+"status.disconnected" = "设备未连接";
 "status.done" = "完成";
 "status.failed" = "失败";
 "status.loading" = "读取中…";
@@ -179,3 +186,23 @@
 "transfer.running" = "传输中…";
 "transfer.runningCountFormat" = "传输中… %lld 项";
 "transfer.title" = "传输";
+"wireless.button" = "无线连接";
+"wireless.confirmDisconnectFormat" = "当前无线连接：%@。断开后将回退到 USB 连接（若已插入）。";
+"wireless.confirmUSBFormat" = "设备 Wi‑Fi IP：%@\n将开启 TCP 调试（端口 5555）并连接 %@。连接成功后即可拔掉 USB 线。";
+"wireless.connect" = "连接";
+"wireless.connectedToast" = "已通过无线连接：%@";
+"wireless.countFormat" = "无线 %lld 台";
+"wireless.disconnect" = "断开无线连接";
+"wireless.disconnectOneFormat" = "断开无线：%@（%@）";
+"wireless.disconnectedToast" = "已断开无线连接";
+"wireless.enterAddress" = "输入地址连接…";
+"wireless.errInvalid" = "地址格式无效";
+"wireless.errorConnect" = "无法连接到设备，请确认 Wi‑Fi 已连接且 TCP 调试已开启。";
+"wireless.errorTcpip" = "无法开启 TCP 调试";
+"wireless.failed" = "无线连接失败";
+"wireless.fromUsbFormat" = "通过 USB 开启无线：%@";
+"wireless.inputPrompt" = "输入设备地址（IP 或 IP:端口，默认端口 5555）";
+"wireless.noIP" = "无法获取设备 Wi‑Fi IP，请确认设备已连接 Wi‑Fi。";
+"wireless.reconnectSaved" = "重新连接已保存的无线设备";
+"wireless.title" = "无线连接…";
+"wireless.tooltip" = "通过 Wi‑Fi 连接设备（adb tcpip）";

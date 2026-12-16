@@ -1,7 +1,6 @@
 /* MacDroid 本地化字符串表 — ko（人工翻译维护） */
 /* 键与 zh-Hans 一致；用 tools/i18n.py check 校验 */
 
-"about.detail" = "로컬 adb로 Android 기기 파일을 관리합니다.";
 "about.versionFormat" = "버전 %@";
 "action.apply" = "적용";
 "action.cancel" = "취소";
@@ -183,3 +182,41 @@
 "quick.camera" = "카메라";
 "quick.dcim" = "DCIM";
 "quick.screenshots" = "스크린샷";
+
+/* 无线连接 */
+"wireless.button" = "무선 연결";
+"wireless.tooltip" = "Wi‑Fi로 기기 연결 (adb tcpip)";
+"wireless.title" = "무선 연결…";
+"wireless.connect" = "연결";
+"wireless.disconnect" = "무선 연결 해제";
+"wireless.confirmUSBFormat" = "기기 Wi‑Fi IP: %@\nTCP 디버깅(포트 5555)을 켜고 %@에 연결합니다. 연결 후 USB 케이블을 뽑아도 됩니다.";
+"wireless.inputPrompt" = "기기 주소 입력 (IP 또는 IP:포트, 기본 포트 5555)";
+"wireless.errInvalid" = "주소 형식이 잘못되었습니다";
+"wireless.noIP" = "기기의 Wi‑Fi IP를 가져올 수 없습니다. 기기가 Wi‑Fi에 연결되어 있는지 확인하세요.";
+"wireless.failed" = "무선 연결 실패";
+"wireless.errorConnect" = "기기에 연결할 수 없습니다. Wi‑Fi 연결과 TCP 디버깅 활성화를 확인하세요.";
+"wireless.errorTcpip" = "TCP 디버깅을 켤 수 없습니다";
+"wireless.connectedToast" = "무선 연결됨: %@";
+"wireless.disconnectedToast" = "무선 연결이 해제되었습니다";
+"wireless.confirmDisconnectFormat" = "현재 무선 연결: %@. 해제하면 USB 연결로 돌아갑니다(연결된 경우).";
+
+/* 连接指示 */
+"conn.usb" = "USB";
+"conn.usbOn" = "USB 연결됨";
+"conn.usbOff" = "USB 연결 안 됨";
+
+/* 状态栏连接指示 */
+"status.connected" = "기기 연결됨";
+"status.disconnected" = "기기 연결 안 됨";
+
+/* 设备切换 */
+"device.switchTitle" = "기기 전환";
+"device.kindWireless" = "무선";
+"device.switchedFormat" = "%@(으)로 전환됨";
+
+/* 多台无线 */
+"wireless.fromUsbFormat" = "USB로 무선 활성화: %@";
+"wireless.disconnectOneFormat" = "무선 연결 해제: %@ (%@)";
+"wireless.enterAddress" = "주소로 연결…";
+"wireless.reconnectSaved" = "저장된 무선 기기 다시 연결";
+"wireless.countFormat" = "무선 %lld대";

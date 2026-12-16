@@ -1,7 +1,6 @@
 /* MacDroid 本地化字符串表 — es（人工翻译维护） */
 /* 键与 zh-Hans 一致；用 tools/i18n.py check 校验 */
 
-"about.detail" = "Gestiona los archivos del dispositivo Android con adb local.";
 "about.versionFormat" = "Versión %@";
 "action.apply" = "Aplicar";
 "action.cancel" = "Cancelar";
@@ -183,3 +182,41 @@
 "quick.camera" = "Cámara";
 "quick.dcim" = "DCIM";
 "quick.screenshots" = "Capturas de pantalla";
+
+/* 无线连接 */
+"wireless.button" = "Inalámbrico";
+"wireless.tooltip" = "Conectar el dispositivo por Wi‑Fi (adb tcpip)";
+"wireless.title" = "Conexión inalámbrica…";
+"wireless.connect" = "Conectar";
+"wireless.disconnect" = "Desconectar Wi‑Fi";
+"wireless.confirmUSBFormat" = "IP Wi‑Fi del dispositivo: %@\nSe activará la depuración TCP (puerto 5555) y se conectará a %@. Después puede desconectar el cable USB.";
+"wireless.inputPrompt" = "Dirección del dispositivo (IP o IP:puerto, puerto predeterminado 5555)";
+"wireless.errInvalid" = "Formato de dirección no válido";
+"wireless.noIP" = "No se pudo obtener la IP Wi‑Fi del dispositivo. Asegúrese de que esté conectado a Wi‑Fi.";
+"wireless.failed" = "Error de conexión inalámbrica";
+"wireless.errorConnect" = "No se pudo conectar. Compruebe el Wi‑Fi y que la depuración TCP esté activada.";
+"wireless.errorTcpip" = "No se pudo activar la depuración TCP";
+"wireless.connectedToast" = "Conectado por Wi‑Fi: %@";
+"wireless.disconnectedToast" = "Conexión inalámbrica cerrada";
+"wireless.confirmDisconnectFormat" = "Conexión inalámbrica actual: %@. Se volverá a USB si está conectado.";
+
+/* 连接指示 */
+"conn.usb" = "USB";
+"conn.usbOn" = "USB conectado";
+"conn.usbOff" = "USB no conectado";
+
+/* 状态栏连接指示 */
+"status.connected" = "Dispositivo conectado";
+"status.disconnected" = "Dispositivo desconectado";
+
+/* 设备切换 */
+"device.switchTitle" = "Cambiar dispositivo";
+"device.kindWireless" = "Inalámbrico";
+"device.switchedFormat" = "Cambiado a %@";
+
+/* 多台无线 */
+"wireless.fromUsbFormat" = "Activar inalámbrico por USB: %@";
+"wireless.disconnectOneFormat" = "Desconectar %@ (%@)";
+"wireless.enterAddress" = "Conectar por dirección…";
+"wireless.reconnectSaved" = "Reconectar dispositivos inalámbricos guardados";
+"wireless.countFormat" = "%lld inalámbricos";

@@ -1,7 +1,6 @@
 /* MacDroid 本地化字符串表 — ja（人工翻译维护） */
 /* 键与 zh-Hans 一致；用 tools/i18n.py check 校验 */
 
-"about.detail" = "ローカルの adb で Android デバイスのファイルを管理。";
 "about.versionFormat" = "バージョン %@";
 "action.apply" = "適用";
 "action.cancel" = "キャンセル";
@@ -183,3 +182,41 @@
 "quick.camera" = "カメラ";
 "quick.dcim" = "DCIM";
 "quick.screenshots" = "スクリーンショット";
+
+/* 无线连接 */
+"wireless.button" = "ワイヤレス";
+"wireless.tooltip" = "Wi‑Fi 経由でデバイスに接続（adb tcpip）";
+"wireless.title" = "ワイヤレス接続…";
+"wireless.connect" = "接続";
+"wireless.disconnect" = "ワイヤレス接続を切断";
+"wireless.confirmUSBFormat" = "デバイスの Wi‑Fi IP：%@\nTCP デバッグ（ポート 5555）を有効にして %@ に接続します。接続後は USB ケーブルを抜けます。";
+"wireless.inputPrompt" = "デバイスのアドレスを入力（IP または IP:ポート、既定ポート 5555）";
+"wireless.errInvalid" = "アドレスの形式が正しくありません";
+"wireless.noIP" = "デバイスの Wi‑Fi IP を取得できません。デバイスが Wi‑Fi に接続されているか確認してください。";
+"wireless.failed" = "ワイヤレス接続に失敗しました";
+"wireless.errorConnect" = "デバイスに接続できません。Wi‑Fi の接続と TCP デバッグの有効化を確認してください。";
+"wireless.errorTcpip" = "TCP デバッグを有効にできません";
+"wireless.connectedToast" = "ワイヤレス接続しました：%@";
+"wireless.disconnectedToast" = "ワイヤレス接続を切断しました";
+"wireless.confirmDisconnectFormat" = "現在のワイヤレス接続：%@。切断すると USB 接続に戻ります（接続中の場合）。";
+
+/* 连接指示 */
+"conn.usb" = "USB";
+"conn.usbOn" = "USB 接続済み";
+"conn.usbOff" = "USB 未接続";
+
+/* 状态栏连接指示 */
+"status.connected" = "デバイス接続済み";
+"status.disconnected" = "デバイス未接続";
+
+/* 设备切换 */
+"device.switchTitle" = "デバイスを切替";
+"device.kindWireless" = "ワイヤレス";
+"device.switchedFormat" = "%@ に切り替えました";
+
+/* 多台无线 */
+"wireless.fromUsbFormat" = "USB 経由でワイヤレスを有効化: %@";
+"wireless.disconnectOneFormat" = "ワイヤレスを切断: %@ (%@)";
+"wireless.enterAddress" = "アドレスで接続…";
+"wireless.reconnectSaved" = "保存済みのワイヤレスデバイスに再接続";
+"wireless.countFormat" = "ワイヤレス %lld 台";

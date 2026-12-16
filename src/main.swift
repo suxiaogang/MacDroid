@@ -182,7 +182,6 @@ enum AboutPanel {
         alert.alertStyle = .informational
         alert.messageText = "MacDroid"
         alert.informativeText = L.f("about.versionFormat", version)
-            + "\n\n" + L.s("about.detail")
         alert.addButton(withTitle: L.s("action.ok"))
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
@@ -682,7 +681,10 @@ final class DeviceCache: @unchecked Sendable {
         lock.lock()
         let cached = entry
         lock.unlock()
-        if let c = cached, CFAbsoluteTimeGetCurrent() - c.at < 5 {
+        // 指定了无线设备时，缓存必须是它才可复用（否则切换瞬间会拿到旧 USB 设备）
+        let preferred = ADB.preferredSerial
+        if let c = cached, CFAbsoluteTimeGetCurrent() - c.at < 5,
+           preferred == nil || c.serial == preferred {
             return ADBDevice(serial: c.serial, state: "device", model: c.model)
         }
         let device = try ADB.resolveDevice(adb)
@@ -690,6 +692,13 @@ final class DeviceCache: @unchecked Sendable {
         entry = (device.serial, device.model, CFAbsoluteTimeGetCurrent())
         lock.unlock()
         return device
+    }
+
+    /// 无线切换 / 断开后立即失效缓存
+    func invalidate() {
+        lock.lock()
+        entry = nil
+        lock.unlock()
     }
 }
 
@@ -712,6 +721,23 @@ enum ADB {
         string: "https://dl.google.com/android/repository/platform-tools-latest-darwin.zip")!
     static let brewCommand = "brew install --cask android-platform-tools"
     static let pathExportCommand = "export PATH=\"$PATH:$HOME/platform-tools\""
+
+    /// 无线连接后优先使用的设备 serial（ip:port）；nil = 自动取唯一设备。
+    /// 无线与 USB 同时在列时用它消歧，避免 multipleDevices 报错。
+    private static let preferredLock = NSLock()
+    private static var _preferredSerial: String?
+    static var preferredSerial: String? {
+        get {
+            preferredLock.lock()
+            defer { preferredLock.unlock() }
+            return _preferredSerial
+        }
+        set {
+            preferredLock.lock()
+            _preferredSerial = newValue
+            preferredLock.unlock()
+        }
+    }
 
     static var manualPath: String? {
         guard let raw = UserDefaults.standard.string(forKey: "ADBPathOverride") else { return nil }
@@ -801,10 +827,19 @@ enum ADB {
         return devices
     }
 
-    /// 选定唯一在线设备
+    /// 选定唯一在线设备（无线连接启用时优先选 preferredSerial）
     static func resolveDevice(_ adb: String) throws -> ADBDevice {
         let devices = try listDevices(adb)
         guard !devices.isEmpty else { throw ADBError.noDevice }
+        // 无线设备优先：USB 同时在列也能确定选无线；
+        // 不在列则回退常规路径（无线掉线、USB 还在时自动回退 USB）
+        if let preferred = preferredSerial,
+           let match = devices.first(where: { $0.serial == preferred }) {
+            guard match.state == "device" else {
+                throw ADBError.deviceNotReady(match.serial, match.state)
+            }
+            return match
+        }
         guard devices.count == 1 else { throw ADBError.multipleDevices }
         let device = devices[0]
         guard device.state == "device" else {
@@ -945,6 +980,194 @@ enum ADB {
                 ? QuickDir(symbol: c.symbol, nameKey: c.key, path: "/sdcard/" + c.sub)
                 : nil
         }
+    }
+
+    /// 设备端文件/目录总字节数（目录递归求和），用作下载进度分母
+    // MARK: - 无线连接（adb tcpip 5555）
+
+    /// 读取设备当前 Wi‑Fi IPv4。优先 wlan0，回退任意非回环接口（以太网设备等）。
+    /// 设备未连 Wi‑Fi / 无 IP 时返回 nil。
+    static func wirelessIPv4(_ adb: String, serial: String) -> String? {
+        for extra in [["-f", "inet", "addr", "show", "wlan0"], ["-f", "inet", "addr"]] {
+            guard let r = try? runProcess(adb, ["-s", serial, "shell", "ip"] + extra),
+                  r.exitCode == 0 else { continue }
+            for line in r.stdout.split(separator: "\n") {
+                let t = line.trimmingCharacters(in: .whitespaces)
+                guard t.hasPrefix("inet ") else { continue }
+                let ip = t.dropFirst(5).split(separator: "/").first.map(String.init) ?? ""
+                if ip.isEmpty || ip.hasPrefix("127.") { continue }
+                return ip
+            }
+        }
+        return nil
+    }
+
+    /// 在已连接的（USB）设备上开启 TCP 调试：adbd 重启并监听 port。
+    static func enableTcpip(_ adb: String, serial: String, port: Int = 5555) throws {
+        let r = try runProcess(adb, ["-s", serial, "tcpip", String(port)])
+        guard r.exitCode == 0 else {
+            throw ADBError.commandFailed(
+                firstLine(r.stderr + "\n" + r.stdout) ?? L.s("wireless.errorTcpip"))
+        }
+    }
+
+    /// 连接网络设备（adb connect）。成功输出形如 "connected to ip:5555"
+    /// 或 "already connected to ip:5555"。
+    /// 若首次失败且是 "No route to host"（macOS 本地网络权限导致的旧 adb server
+    /// 状态等），重启 adb server 后重试一次。
+    static func connectTCP(_ adb: String, address: String) throws {
+        var lastOut = ""
+        for attempt in 0..<2 {
+            let r = try? runProcess(adb, ["connect", address])
+            let out = (r?.stdout ?? "") + "\n" + (r?.stderr ?? "")
+            lastOut = out
+            if let r, r.exitCode == 0, out.lowercased().contains("connected to") { return }
+            let lower = out.lowercased()
+            if attempt == 0 && (lower.contains("no route to host") || lower.contains("connection refused")) {
+                _ = try? runProcess(adb, ["kill-server"])
+                Thread.sleep(forTimeInterval: 0.5)
+                continue
+            }
+            break
+        }
+        throw ADBError.commandFailed(firstLine(lastOut) ?? L.s("wireless.errorConnect"))
+    }
+
+    /// 单次 adb connect，不做 server 重启重试（扫描/自动重连探测用，快速失败）
+    static func connectTCPOnce(_ adb: String, address: String) -> Bool {
+        guard let r = try? runProcess(adb, ["connect", address]) else { return false }
+        let out = r.stdout + "\n" + r.stderr
+        return r.exitCode == 0 && out.lowercased().contains("connected to")
+    }
+
+    /// 断开网络设备（adb disconnect；失败静默）
+    static func disconnectTCP(_ adb: String, address: String) {
+        _ = try? runProcess(adb, ["disconnect", address])
+    }
+
+    /// 轮询等待指定 serial 以 device 状态出现在 adb devices 中
+    static func waitDeviceOnline(_ adb: String, serial: String, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if let devices = try? listDevices(adb),
+               devices.contains(where: { $0.serial == serial && $0.state == "device" }) {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.35)
+        } while Date() < deadline
+        return false
+    }
+
+    /// 读取设备的硬件身份（ro.serialno + 型号）。IP 变化后扫描网段找到候选主机时，
+    /// 用它确认「还是同一台设备」。USB 与无线连接读到的 serial 一致（真机验证过）。
+    static func deviceIdentity(_ adb: String, address: String)
+        -> (serial: String?, model: String?)? {
+        guard let r = try? runProcess(adb, ["-s", address, "shell",
+                                             "getprop ro.serialno; getprop ro.product.model"]),
+              r.exitCode == 0 else { return nil }
+        let lines = r.stdout.split(separator: "\n").map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let serial = lines.first.flatMap { $0.isEmpty ? nil : $0 }
+        let model = lines.dropFirst().first.flatMap { $0.isEmpty ? nil : $0 }
+        guard serial != nil || model != nil else { return nil }
+        return (serial, model)
+    }
+
+    // MARK: 本地网段扫描（IP 变化后的无线重连）
+
+    /// 本地活跃 IPv4 接口所在 /24 网段的候选主机地址（排除自身）。
+    static func localSubnetHosts() -> [String] {
+        var hosts = Set<String>()
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
+        defer { freeifaddrs(ifaddr) }
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let p = ptr {
+            defer { ptr = p.pointee.ifa_next }
+            let flags = Int32(p.pointee.ifa_flags)
+            guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
+                  (flags & IFF_POINTOPOINT) == 0 else { continue }
+            let name = String(cString: p.pointee.ifa_name)
+            // 跳过代理 TUN / AirDrop / 低延迟接口：TUN 会「假装」所有端口都开着
+            guard !name.hasPrefix("utun"), !name.hasPrefix("awdl"),
+                  !name.hasPrefix("llw") else { continue }
+            guard let addr = p.pointee.ifa_addr,
+                  addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(addr, socklen_t(addr.pointee.sa_len),
+                              &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            guard let ip = ipv4Value(String(cString: buf)) else { continue }
+            // 统一按 /24 粒度扫描（/16 之类大网段不整段扫）
+            let base = ip & 0xFFFFFF00
+            for last in 1...254 {
+                let host = base | UInt32(last)
+                if host == ip { continue }
+                hosts.insert(ipv4String(host))
+            }
+        }
+        return hosts.sorted()
+    }
+
+    /// 非阻塞 TCP 连接探测 host:port 是否开放
+    static func tcpPortOpen(host: String, port: Int, timeout: TimeInterval) -> Bool {
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = UInt16(port).bigEndian
+        guard inet_pton(AF_INET, host, &addr.sin_addr) == 1 else { return false }
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
+        let rc = withUnsafePointer(to: &addr) { p in
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if rc == 0 { return true }
+        guard errno == EINPROGRESS else { return false }
+        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        guard poll(&pfd, 1, Int32(timeout * 1000)) > 0 else { return false }
+        var soErr: Int32 = 0
+        var len = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &len) == 0 else { return false }
+        return soErr == 0
+    }
+
+    /// 扫描本地网段中开放指定端口的主机（并发探测，单主机超时 0.35s）
+    static func scanSubnetForOpenPort(port: Int = 5555, timeout: TimeInterval = 0.35) -> [String] {
+        let hosts = localSubnetHosts()
+        guard !hosts.isEmpty else { return [] }
+        let lock = NSLock()
+        var found: [String] = []
+        let group = DispatchGroup()
+        let sem = DispatchSemaphore(value: 48)
+        for host in hosts {
+            group.enter()
+            sem.wait()
+            DispatchQueue.global(qos: .utility).async {
+                if tcpPortOpen(host: host, port: port, timeout: timeout) {
+                    lock.lock()
+                    found.append(host)
+                    lock.unlock()
+                }
+                sem.signal()
+                group.leave()
+            }
+        }
+        group.wait()
+        return found.sorted()
+    }
+
+    private static func ipv4Value(_ s: String) -> UInt32? {
+        var a = in_addr()
+        guard inet_pton(AF_INET, s, &a) == 1 else { return nil }
+        return UInt32(bigEndian: a.s_addr)
+    }
+
+    private static func ipv4String(_ v: UInt32) -> String {
+        "\((v >> 24) & 0xFF).\((v >> 16) & 0xFF).\((v >> 8) & 0xFF).\(v & 0xFF)"
     }
 
     /// 设备端文件/目录总字节数（目录递归求和），用作下载进度分母
@@ -1795,6 +2018,119 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: 连接指示：有线（USB）/ 无线（ip:port）分开显示
+
+    /// USB 有线在线（adb devices 中存在 state=device 的非网络 serial）
+    @Published var usbConnected = false
+    /// USB 设备在场但未授权 / offline
+    @Published var usbUnauthorized = false
+    /// 无线（ip:port）在线
+    @Published var wirelessConnected = false
+    /// 在线 USB 设备的型号名（胶囊已连接后显示设备名而非「USB」）
+    @Published var usbDeviceName: String? = nil
+
+    /// 双通道连接状态快照
+    struct DevicePresence: Equatable {
+        var usb = false
+        var unauthorized = false
+        var wireless = false
+        var usbName: String? = nil
+        /// 在线（state=device）的设备清单，按 adb devices 顺序
+        var online: [ConnectedDevice] = []
+    }
+
+    /// 从 adb devices 快照计算双通道状态
+    static func devicePresence(_ devices: [ADBDevice]) -> DevicePresence {
+        let usbDevice = devices.first { !$0.serial.contains(":") && $0.state == "device" }
+        let unauthorized = devices.contains {
+            !$0.serial.contains(":") && ($0.state == "unauthorized" || $0.state == "offline")
+        }
+        let wireless = devices.contains { $0.serial.contains(":") && $0.state == "device" }
+        let online = devices.filter { $0.state == "device" }.map {
+            ConnectedDevice(serial: $0.serial, model: $0.model)
+        }
+        return DevicePresence(usb: usbDevice != nil, unauthorized: unauthorized,
+                              wireless: wireless,
+                              usbName: usbDevice?.model?.replacingOccurrences(of: "_", with: " "),
+                              online: online)
+    }
+
+    private func applyDevicePresence(_ p: DevicePresence) {
+        usbConnected = p.usb
+        usbUnauthorized = p.unauthorized
+        wirelessConnected = p.wireless
+        usbDeviceName = p.usb ? p.usbName : nil
+        onlineDevices = p.online
+        // 当前设备：preferredSerial 在列则用它，否则仅一台在线时就是它
+        if let pref = ADB.preferredSerial, p.online.contains(where: { $0.serial == pref }) {
+            activeDeviceSerial = pref
+        } else if p.online.count == 1 {
+            activeDeviceSerial = p.online[0].serial
+        } else {
+            activeDeviceSerial = nil
+        }
+    }
+
+    /// 当前在线设备清单（USB 与无线同时在列时可切换）
+    @Published var onlineDevices: [ConnectedDevice] = []
+    /// 右侧 Android 面板当前指向的设备 serial
+    @Published var activeDeviceSerial: String? = nil
+
+    /// 切换 Android 面板使用的设备（多设备在线时由切换菜单调用）。
+    /// 写入 preferredSerial 持久化，失效缓存并重新加载列表。
+    func selectAndroidDevice(_ serial: String) {
+        guard serial != ADB.preferredSerial else { return }
+        ADB.preferredSerial = serial
+        UserDefaults.standard.set(serial, forKey: "SelectedDeviceSerial")
+        DeviceCache.shared.invalidate()
+        refreshAndroid()
+        let name = onlineDevices.first { $0.serial == serial }?.displayName ?? serial
+        showToast(L.f("device.switchedFormat", name))
+    }
+
+    private var presenceTimer: Timer?
+    private var presenceInFlight = false
+
+    /// 启动连接状态轮询（2s 一次 adb devices）：拔插 USB / 无线掉线后圆点及时更新；
+    /// 在线状态翻转（有↔无、未授权变化）时走 refreshAndroid 同步完整状态。
+    func startDevicePresencePolling() {
+        guard presenceTimer == nil else { return }
+        let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+            self?.pollDevicePresence()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        presenceTimer = t
+    }
+
+    private func pollDevicePresence() {
+        guard !presenceInFlight else { return }
+        guard let adb = ADB.findExecutable() else {
+            if usbConnected || usbUnauthorized || wirelessConnected {
+                applyDevicePresence(DevicePresence())
+            }
+            return
+        }
+        presenceInFlight = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let devices = (try? ADB.listDevices(adb)) ?? []
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.presenceInFlight = false
+                let old = DevicePresence(usb: self.usbConnected,
+                                         unauthorized: self.usbUnauthorized,
+                                         wireless: self.wirelessConnected)
+                let p = Self.devicePresence(devices)
+                self.applyDevicePresence(p)
+                let wasAny = old.usb || old.wireless
+                let nowAny = p.usb || p.wireless
+                // 在线/未授权状态翻转 → 完整刷新（同步 deviceStatus、列表、底部信息）
+                if wasAny != nowAny || old.unauthorized != p.unauthorized {
+                    self.refreshAndroid()
+                }
+            }
+        }
+    }
+
     // 选择与传输
     @Published var macSelection = Set<String>()
     @Published var androidSelection = Set<String>()
@@ -1895,6 +2231,14 @@ final class AppModel: ObservableObject {
         if let saved = defaults.string(forKey: "LastAndroidPath"), !saved.isEmpty {
             androidPath = saved
         }
+        // 恢复上次的无线连接偏好（adb 仍记得该设备时直接可用；不在列则回退常规解析）
+        // 手动切换过设备（SelectedDeviceSerial）优先；否则回退到无线地址
+        if let selected = defaults.string(forKey: "SelectedDeviceSerial"), !selected.isEmpty {
+            ADB.preferredSerial = selected
+        } else if let saved = defaults.string(forKey: "WirelessAddress"), !saved.isEmpty {
+            ADB.preferredSerial = saved
+        }
+        loadSavedWirelessDevices()
         transfers.onComplete = { [weak self] direction, destDir in
             guard let self else { return }
             switch direction {
@@ -1914,6 +2258,7 @@ final class AppModel: ObservableObject {
         }
         refreshMac()
         refreshAndroid()
+        startDevicePresencePolling()
         // 采集本机概况（CPU / 内存），供 Mac 栏底部信息行显示
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let info = ADB.collectMacDeviceInfo()
@@ -2530,6 +2875,19 @@ final class AppModel: ObservableObject {
         return adbIsManual ? .red : .secondary
     }
 
+    /// 无线胶囊文案：1 台在线显示「设备名 (ip:port)」，多台显示「无线 N 台」；未连接显示「无线连接」
+    var wirelessPillText: String {
+        guard wirelessConnected else { return L.s("wireless.button") }
+        let wirelessDevices = onlineDevices.filter { $0.isWireless }
+        if wirelessDevices.count > 1 {
+            return L.f("wireless.countFormat", wirelessDevices.count)
+        }
+        if let device = wirelessDevices.first {
+            return "\(device.displayName) (\(device.serial))"
+        }
+        return wirelessAddress ?? L.s("wireless.button")
+    }
+
     /// 重新解析 adb 并读取版本（后台执行，避免阻塞主线程）
     func refreshADBInfo() {
         let resolution = ADB.resolve()
@@ -2632,6 +2990,8 @@ final class AppModel: ObservableObject {
             var entries: [FileEntry]?
             var loadError: ADBError?
             var pathFallback = false
+            var presence = DevicePresence()
+            var wirelessSeen: (address: String, serial: String, name: String?)? = nil
             do {
                 let resolution = ADB.resolve()
                 guard let adb = resolution.path else {
@@ -2640,8 +3000,17 @@ final class AppModel: ObservableObject {
                     }
                     throw ADBError.notInstalled
                 }
+                // 双通道状态快照（有线/无线分开显示用）
+                presence = Self.devicePresence((try? ADB.listDevices(adb)) ?? [])
                 let device = try ADB.resolveDevice(adb)
                 status = .connected(device.model ?? device.serial)
+                if device.serial.contains(":") {
+                    // 无线设备在线：顺手记入「已保存设备」（补上旧版本没存过的记录）
+                    let ident = ADB.deviceIdentity(adb, address: device.serial)
+                    if let serial = ident?.serial {
+                        wirelessSeen = (device.serial, serial, ident?.model ?? device.model)
+                    }
+                }
                 do {
                     let listed = sortedEntries(
                         try ADB.listDirectory(adb, serial: device.serial, path: path))
@@ -2676,6 +3045,17 @@ final class AppModel: ObservableObject {
                 guard let self, self.androidToken == token, self.detectToken == dToken
                 else { return }
                 self.deviceStatus = status
+                self.applyDevicePresence(presence)
+                if let seen = wirelessSeen {
+                    self.recordWirelessDevice(serial: seen.serial, address: seen.address,
+                                              name: seen.name)
+                    if self.wirelessAddress == nil {
+                        self.wirelessAddress = seen.address
+                        self.lastWirelessAddress = seen.address
+                        ADB.preferredSerial = seen.address
+                        UserDefaults.standard.set(seen.address, forKey: "WirelessAddress")
+                    }
+                }
                 self.refreshADBInfo()
                 // didSet 只在状态「变化」时触发；已连接时点刷新状态不变，
                 // 需在此显式重取容量/电量，否则数值不更新
@@ -2699,6 +3079,13 @@ final class AppModel: ObservableObject {
                     self.androidError = loadError
                 }
                 self.androidLoading = false
+                // 启动后首次刷新未连上、但存有历史无线设备 → 静默自动重连一次
+                // （如 IP 变了会扫描本地网段并按 serial 认回，无需再插 USB）
+                if !status.isConnected, !self.didAttemptAutoReconnect,
+                   !self.savedWirelessDevices.isEmpty {
+                    self.didAttemptAutoReconnect = true
+                    self.autoReconnectWirelessSilently()
+                }
             }
         }
     }
@@ -3120,6 +3507,425 @@ final class AppModel: ObservableObject {
               let png = extractPNG(from: data) else { return nil }
         return png
     }
+
+    // MARK: - 无线连接（adb tcpip 5555 传统 TCP 调试）
+
+    /// 无线连接忙碌标志（取 IP / tcpip / connect 进行中）
+    @Published var wirelessBusy = false
+    /// 当前无线连接地址（ip:port）；nil = 未启用无线
+    @Published var wirelessAddress: String? = {
+        let saved = UserDefaults.standard.string(forKey: "WirelessAddress") ?? ""
+        return saved.isEmpty ? nil : saved
+    }()
+
+    /// 最近一次输入的无线地址（断开后保留，下次弹窗预填）
+    private var lastWirelessAddress: String {
+        get { UserDefaults.standard.string(forKey: "WirelessLastAddress") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "WirelessLastAddress") }
+    }
+
+    /// 曾无线连接过的设备（持久化，用于 IP 变化后的自动重连）
+    private var savedWirelessDevices: [WirelessDevice] = []
+    /// 启动后是否已尝试过静默自动重连（只试一次，避免反复扫描）
+    private var didAttemptAutoReconnect = false
+
+    private func loadSavedWirelessDevices() {
+        guard let data = UserDefaults.standard.data(forKey: "WirelessDevices"),
+              let list = try? JSONDecoder().decode([WirelessDevice].self, from: data) else { return }
+        savedWirelessDevices = list
+    }
+
+    private func persistWirelessDevices() {
+        if let data = try? JSONEncoder().encode(savedWirelessDevices) {
+            UserDefaults.standard.set(data, forKey: "WirelessDevices")
+        }
+    }
+
+    /// 记录/更新一台无线设备（serial 为硬件序列号；address 更新为最新 IP）
+    private func recordWirelessDevice(serial: String, address: String, name: String?) {
+        guard !serial.isEmpty else { return }
+        let displayName = name?.replacingOccurrences(of: "_", with: " ")
+        if let idx = savedWirelessDevices.firstIndex(where: { $0.serial == serial }) {
+            savedWirelessDevices[idx].address = address
+            if let displayName, !displayName.isEmpty { savedWirelessDevices[idx].name = displayName }
+        } else {
+            savedWirelessDevices.append(WirelessDevice(serial: serial, address: address, name: displayName))
+        }
+        if savedWirelessDevices.count > 8 {
+            savedWirelessDevices.removeFirst(savedWirelessDevices.count - 8)
+        }
+        persistWirelessDevices()
+    }
+
+    /// 依次尝试重连所有已保存的无线设备：
+    /// 1) 先按上次地址直连（IP 未变时最快）；
+    /// 2) 尚未连上的再扫描本地网段开放 5555 端口的主机，用 ro.serialno 认回原设备
+    ///    （IP 变了也能找回同一台，别的设备不会误连）。
+    /// 返回所有重连成功的 (地址, 设备)，支持多台无线设备同时在线。
+    private func attemptSavedWirelessReconnect(adb: String)
+        -> [(address: String, device: WirelessDevice)] {
+        guard !savedWirelessDevices.isEmpty else { return [] }
+        var hits: [(address: String, device: WirelessDevice)] = []
+        var connectedSerials = Set<String>()
+        for dev in savedWirelessDevices {
+            if ADB.connectTCPOnce(adb, address: dev.address) {
+                _ = ADB.waitDeviceOnline(adb, serial: dev.address, timeout: 2)
+                if let ident = ADB.deviceIdentity(adb, address: dev.address),
+                   ident.serial == dev.serial {
+                    hits.append((dev.address, dev))
+                    connectedSerials.insert(dev.serial)
+                    continue
+                }
+                ADB.disconnectTCP(adb, address: dev.address)  // 不是已存设备
+            }
+        }
+        let remaining = savedWirelessDevices.filter { !connectedSerials.contains($0.serial) }
+        if !remaining.isEmpty {
+            let remainingSerials = Set(remaining.map(\.serial))
+            let knownAddresses = Set(savedWirelessDevices.map(\.address))
+            for host in ADB.scanSubnetForOpenPort(port: 5555) {
+                let addr = "\(host):5555"
+                if knownAddresses.contains(addr) { continue }
+                guard ADB.connectTCPOnce(adb, address: addr) else { continue }
+                _ = ADB.waitDeviceOnline(adb, serial: addr, timeout: 2)
+                if let ident = ADB.deviceIdentity(adb, address: addr),
+                   let serial = ident.serial, remainingSerials.contains(serial),
+                   let dev = savedWirelessDevices.first(where: { $0.serial == serial }) {
+                    hits.append((addr, dev))
+                    connectedSerials.insert(serial)
+                } else {
+                    ADB.disconnectTCP(adb, address: addr)
+                }
+            }
+        }
+        return hits
+    }
+
+    /// 重连成功后的统一落地（可能多台）：记录、更新地址、刷新
+    private func applyWirelessReconnect(_ hits: [(address: String, device: WirelessDevice)]) {
+        guard !hits.isEmpty else { return }
+        for hit in hits {
+            recordWirelessDevice(serial: hit.device.serial, address: hit.address,
+                                 name: hit.device.name)
+        }
+        if wirelessAddress == nil || !hits.contains(where: { $0.address == wirelessAddress }) {
+            wirelessAddress = hits[0].address
+            UserDefaults.standard.set(hits[0].address, forKey: "WirelessAddress")
+        }
+        lastWirelessAddress = hits[0].address
+        if ADB.preferredSerial == nil {
+            ADB.preferredSerial = hits[0].address
+            UserDefaults.standard.set(hits[0].address, forKey: "SelectedDeviceSerial")
+        }
+        DeviceCache.shared.invalidate()
+        refreshAndroid()
+        showToast(L.f("wireless.connectedToast", hits[0].address))
+    }
+
+    /// 用户点无线按钮时的自动重连：成功直接激活（可能多台），失败弹地址输入框
+    private func autoReconnectThenPrompt(adb: String) {
+        wirelessBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let hits = self?.attemptSavedWirelessReconnect(adb: adb) ?? []
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.wirelessBusy = false
+                if hits.isEmpty {
+                    self.promptWirelessAddress()
+                } else {
+                    self.applyWirelessReconnect(hits)
+                }
+            }
+        }
+    }
+
+    /// 启动后静默自动重连（仅当无连接且有历史无线设备时触发一次）
+    private func autoReconnectWirelessSilently() {
+        guard let adb = ADB.findExecutable() else { return }
+        wirelessBusy = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let hits = self?.attemptSavedWirelessReconnect(adb: adb) ?? []
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.wirelessBusy = false
+                if !hits.isEmpty {
+                    self.applyWirelessReconnect(hits)
+                }
+            }
+        }
+    }
+
+    /// 头部「无线连接」按钮入口：弹出动作菜单（多设备下可选择对哪台操作）
+    /// - 每台 USB 设备：通过 USB 开启无线连接（adb tcpip + adb connect）
+    /// - 每台在线无线设备：断开该台无线连接
+    /// - 输入地址连接… / 重新连接已保存的无线设备
+    /// 无任何在线设备可操作时，走原有自动重连 → 手动输入兜底。
+    func wirelessButtonTapped() {
+        guard !wirelessBusy else { return }
+        guard let adb = ADB.findExecutable() else {
+            presentAlert(L.s("wireless.failed"), L.s("error.adbMissing"))
+            return
+        }
+        wirelessBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let devices = (try? ADB.listDevices(adb)) ?? []
+            let wirelessDevices = devices.filter { $0.state == "device" && $0.serial.contains(":") }
+            // 在线无线设备的硬件 serial 集合：USB 设备的 serial 就是它的 ro.serialno，
+            // 据此判断「这台 USB 设备已经无线在线」，避免重复出现「通过 USB 开启无线」。
+            var wirelessHardwareSerials = Set<String>()
+            for w in wirelessDevices {
+                if let ident = ADB.deviceIdentity(adb, address: w.serial),
+                   let serial = ident.serial {
+                    wirelessHardwareSerials.insert(serial)
+                }
+            }
+            let usbInfos: [(serial: String, model: String?, ip: String?)] = devices
+                .filter { $0.state == "device" && !$0.serial.contains(":") }
+                .filter { !wirelessHardwareSerials.contains($0.serial) }
+                .map { ($0.serial, $0.model, ADB.wirelessIPv4(adb, serial: $0.serial)) }
+            let wirelessInfos: [(serial: String, model: String?)] = wirelessDevices
+                .map { ($0.serial, $0.model) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.wirelessBusy = false
+                self.presentWirelessMenu(adb: adb, usbDevices: usbInfos,
+                                         wirelessDevices: wirelessInfos)
+            }
+        }
+    }
+
+    /// 无线胶囊点击后的动作菜单（NSMenu 弹出）
+    private func presentWirelessMenu(adb: String,
+                                     usbDevices: [(serial: String, model: String?, ip: String?)],
+                                     wirelessDevices: [(serial: String, model: String?)]) {
+        var items: [(title: String, action: () -> Void)] = []
+
+        for u in usbDevices {
+            let name = u.model?.replacingOccurrences(of: "_", with: " ") ?? u.serial
+            items.append((L.f("wireless.fromUsbFormat", name), { [weak self] in
+                guard let self else { return }
+                guard let ip = u.ip else {
+                    self.presentAlert(L.s("wireless.failed"), L.s("wireless.noIP"))
+                    return
+                }
+                self.confirmWirelessFromUSB(adb: adb, usbSerial: u.serial, ip: ip,
+                                            usbModel: u.model)
+            }))
+        }
+        for w in wirelessDevices {
+            let name = w.model?.replacingOccurrences(of: "_", with: " ") ?? w.serial
+            items.append((L.f("wireless.disconnectOneFormat", name, w.serial), { [weak self] in
+                self?.confirmDisconnectWireless(address: w.serial)
+            }))
+        }
+
+        guard !items.isEmpty else {
+            // 没有在线设备可操作：自动重连已保存设备，失败弹地址输入
+            autoReconnectThenPrompt(adb: adb)
+            return
+        }
+
+        items.append((L.s("wireless.enterAddress"), { [weak self] in
+            self?.promptWirelessAddress()
+        }))
+        let onlineWireless = Set(wirelessDevices.map { $0.serial })
+        if savedWirelessDevices.contains(where: { !onlineWireless.contains($0.address) }) {
+            items.append((L.s("wireless.reconnectSaved"), { [weak self] in
+                self?.autoReconnectThenPrompt(adb: adb)
+            }))
+        }
+
+        let menu = NSMenu()
+        var targets: [MenuActionTarget] = []
+        for it in items {
+            let target = MenuActionTarget(it.action)
+            targets.append(target)
+            let item = NSMenuItem(title: it.title,
+                                  action: #selector(MenuActionTarget.invoke),
+                                  keyEquivalent: "")
+            item.target = target
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        _ = targets  // 持有至菜单关闭
+    }
+
+    /// USB 流程确认框：展示 IP 与将执行的步骤，确认后执行 tcpip → connect
+    private func confirmWirelessFromUSB(adb: String, usbSerial: String, ip: String,
+                                        usbModel: String?) {
+        let address = "\(ip):5555"
+        let alert = NSAlert()
+        alert.messageText = L.s("wireless.title")
+        alert.informativeText = L.f("wireless.confirmUSBFormat", ip, address)
+        alert.addButton(withTitle: L.s("wireless.connect"))
+        alert.addButton(withTitle: L.s("action.cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        wirelessBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var errorText: String?
+            do {
+                try ADB.enableTcpip(adb, serial: usbSerial)
+                // adbd 重启 TCP 模式需要一点时间：失败后短暂等待重试 connect
+                var connected = false
+                var lastError = ""
+                for attempt in 0..<5 {
+                    if attempt > 0 { Thread.sleep(forTimeInterval: 0.5) }
+                    do {
+                        try ADB.connectTCP(adb, address: address)
+                        if ADB.waitDeviceOnline(adb, serial: address, timeout: 2) {
+                            connected = true
+                            break
+                        }
+                    } catch {
+                        lastError = error.localizedDescription
+                    }
+                }
+                if !connected {
+                    errorText = lastError.isEmpty ? L.s("wireless.errorConnect") : lastError
+                }
+            } catch {
+                errorText = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.wirelessBusy = false
+                if let errorText {
+                    self.presentAlert(L.s("wireless.failed"), errorText)
+                } else {
+                    self.activateWireless(address: address,
+                                          serial: usbSerial, name: usbModel)
+                }
+            }
+        }
+    }
+
+    /// 输入地址直连（无 USB 时，或无线掉线后重连）
+    private func promptWirelessAddress() {
+        var input = lastWirelessAddress.isEmpty ? (wirelessAddress ?? "") : lastWirelessAddress
+        var problem: String?
+        while true {
+            let alert = NSAlert()
+            alert.messageText = L.s("wireless.title")
+            alert.informativeText = problem ?? L.s("wireless.inputPrompt")
+            alert.addButton(withTitle: L.s("wireless.connect"))
+            alert.addButton(withTitle: L.s("action.cancel"))
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+            field.placeholderString = "192.168.1.5:5555"
+            field.stringValue = input
+            alert.accessoryView = field
+            NSApp.activate(ignoringOtherApps: true)
+            alert.window.initialFirstResponder = field
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            input = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !input.isEmpty else {
+                problem = L.s("wireless.errInvalid")
+                continue
+            }
+            if !input.contains(":") { input += ":5555" }
+            let parts = input.split(separator: ":")
+            guard parts.count == 2, !parts[0].isEmpty, Int(parts[1]) != nil else {
+                problem = L.s("wireless.errInvalid")
+                continue
+            }
+            lastWirelessAddress = input
+            connectWirelessDirect(address: input)
+            return
+        }
+    }
+
+    /// 直接 adb connect 指定地址（不经过 tcpip）
+    private func connectWirelessDirect(address: String) {
+        guard let adb = ADB.findExecutable() else {
+            presentAlert(L.s("wireless.failed"), L.s("error.adbMissing"))
+            return
+        }
+        wirelessBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var errorText: String?
+            var serial: String?
+            var model: String?
+            do {
+                try ADB.connectTCP(adb, address: address)
+                if !ADB.waitDeviceOnline(adb, serial: address, timeout: 3) {
+                    errorText = L.s("wireless.errorConnect")
+                } else {
+                    // 记为「无线连接过的设备」：拿 ro.serialno + 型号供以后认回
+                    let ident = ADB.deviceIdentity(adb, address: address)
+                    serial = ident?.serial
+                    model = ident?.model
+                }
+            } catch {
+                errorText = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.wirelessBusy = false
+                if let errorText {
+                    self.presentAlert(L.s("wireless.failed"), errorText)
+                } else {
+                    self.activateWireless(address: address, serial: serial, name: model)
+                }
+            }
+        }
+    }
+
+    /// 确认断开当前无线连接
+    private func confirmDisconnectWireless(address: String) {
+        let alert = NSAlert()
+        alert.messageText = L.s("wireless.title")
+        alert.informativeText = L.f("wireless.confirmDisconnectFormat", address)
+        alert.addButton(withTitle: L.s("wireless.disconnect"))
+        alert.addButton(withTitle: L.s("action.cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let adb = ADB.findExecutable() else { return }
+        ADB.disconnectTCP(adb, address: address)
+
+        let remaining = ((try? ADB.listDevices(adb)) ?? []).filter { $0.state == "device" }
+        let remainingSerials = Set(remaining.map(\.serial))
+        let nextWireless = remaining.first { $0.serial.contains(":") }?.serial
+
+        // 当前选择若是刚断开的设备（或已失效）→ 退到剩余在线设备（优先其它无线，其次 USB）
+        if let pref = ADB.preferredSerial, remainingSerials.contains(pref) {
+            // 保留用户当前选择
+        } else if let next = nextWireless ?? remaining.first?.serial {
+            ADB.preferredSerial = next
+            UserDefaults.standard.set(next, forKey: "SelectedDeviceSerial")
+        } else {
+            ADB.preferredSerial = nil
+            UserDefaults.standard.removeObject(forKey: "SelectedDeviceSerial")
+        }
+
+        // 还有其它无线在线 → 无线地址切到它；否则清空
+        if let nextWireless {
+            wirelessAddress = nextWireless
+            UserDefaults.standard.set(nextWireless, forKey: "WirelessAddress")
+        } else {
+            wirelessAddress = nil
+            UserDefaults.standard.removeObject(forKey: "WirelessAddress")
+        }
+
+        DeviceCache.shared.invalidate()
+        refreshAndroid()
+        showToast(L.s("wireless.disconnectedToast"))
+    }
+
+    /// 无线连接成功后统一落地：状态、持久化、缓存失效、刷新界面
+    private func activateWireless(address: String, serial: String? = nil, name: String? = nil) {
+        wirelessAddress = address
+        lastWirelessAddress = address
+        ADB.preferredSerial = address
+        UserDefaults.standard.set(address, forKey: "WirelessAddress")
+        UserDefaults.standard.set(address, forKey: "SelectedDeviceSerial")
+        if let serial, !serial.isEmpty {
+            recordWirelessDevice(serial: serial, address: address, name: name)
+        }
+        DeviceCache.shared.invalidate()
+        refreshAndroid()
+        showToast(L.f("wireless.connectedToast", address))
+    }
 }
 
 // MARK: - 设置：adb 路径
@@ -3456,15 +4262,39 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            // adb 状态胶囊：点击打开路径设置（入口在主界面，不在菜单）
-            Button { SettingsWindow.show(model: model) } label: {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(model.adbPillColor)
-                        .frame(width: 7, height: 7)
-                    Text(model.adbPillText)
+
+            // 有线（USB）连接胶囊：图标按状态着色（绿=已连接 / 橙=未授权 / 灰=未连接）；
+            // 已连接时显示设备名，未连接/未授权显示「USB」
+            HStack(spacing: 5) {
+                Image(systemName: "cable.connector")
+                    .font(.callout)
+                    .foregroundStyle(model.usbConnected ? Color.green
+                                     : (model.usbUnauthorized ? Color.orange : Color.secondary))
+                Text(model.usbConnected ? (model.usbDeviceName ?? L.s("conn.usb")) : L.s("conn.usb"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.quaternary, in: Capsule())
+            .help(model.usbConnected ? L.s("conn.usbOn")
+                  : (model.usbUnauthorized ? L.s("device.unauthorized") : L.s("conn.usbOff")))
+
+            // 无线连接（adb tcpip 5555）胶囊：图标按状态着色；点击连接/断开
+            Button { model.wirelessButtonTapped() } label: {
+                HStack(spacing: 5) {
+                    if model.wirelessBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "wifi")
+                            .font(.callout)
+                            .foregroundStyle(model.wirelessConnected ? Color.green : Color.secondary)
+                    }
+                    Text(model.wirelessPillText)
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(model.wirelessConnected ? .primary : .secondary)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -3473,19 +4303,8 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .focusable(false)
-            .help(L.s("adb.settings"))
-
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(model.deviceStatus.pillColor)
-                    .frame(width: 7, height: 7)
-                Text(model.deviceStatus.pillText)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(.quaternary, in: Capsule())
+            .disabled(model.wirelessBusy)
+            .help(L.s("wireless.tooltip"))
 
             // 显式设置入口：图标 + 文字按钮（adb 胶囊仍可点击，作为快捷方式保留）
             LabelButton(symbol: "gearshape", title: L.s("settings.title"),
@@ -3497,6 +4316,12 @@ struct ContentView: View {
 
     private var statusBar: some View {
         HStack(spacing: 10) {
+            // 设备连接状态圆点：绿=已连接（USB 或无线），灰=未连接
+            Circle()
+                .fill(model.usbConnected || model.wirelessConnected ? Color.green : Color.secondary)
+                .frame(width: 7, height: 7)
+                .help(model.usbConnected || model.wirelessConnected
+                      ? L.s("status.connected") : L.s("status.disconnected"))
             if model.macLoading || model.androidLoading {
                 ProgressView()
                     .controlSize(.mini)
@@ -3514,6 +4339,21 @@ struct ContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            // adb 状态：点击打开 adb 路径设置（从头部移来）
+            Button { SettingsWindow.show(model: model) } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(model.adbPillColor)
+                        .frame(width: 6, height: 6)
+                    Text(model.adbPillText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help(L.s("adb.settings"))
             Spacer()
             Text("v\(appVersion)")
                 .font(.caption)
@@ -3650,6 +4490,9 @@ struct ContentView: View {
             paneMode: (
                 current: model.androidPaneMode,
                 switchTo: { model.switchAndroidPaneMode($0) }),
+            deviceSwitcher: (devices: model.onlineDevices,
+                             activeSerial: model.activeDeviceSerial,
+                             onSelect: { model.selectAndroidDevice($0) }),
             appsSearch: $model.appsSearchText,
             appsIsLoading: model.androidAppsLoading,
             apps: model.androidApps,
@@ -3675,6 +4518,13 @@ struct ContentView: View {
 // MARK: - 图标按钮（常态淡底 / hover 加深 / 按下更深）
 
 /// CLT 工具链无 @State 宏，hover / 复制反馈等行内瞬时状态放 ObservableObject
+/// NSMenuItem 的闭包 target（NSMenuItem.target 为弱引用，弹出期间需外部持有）
+final class MenuActionTarget: NSObject {
+    let handler: () -> Void
+    init(_ handler: @escaping () -> Void) { self.handler = handler }
+    @objc func invoke() { handler() }
+}
+
 final class HoverState: ObservableObject {
     @Published var hovering = false
     /// 包名复制成功后的短暂反馈（行内各自独立）
@@ -3816,6 +4666,87 @@ struct QuickDirsButton: NSViewRepresentable {
         @objc private func pick(_ item: NSMenuItem) {
             guard let path = item.representedObject as? String else { return }
             onNavigate(path)
+        }
+    }
+}
+
+/// Android 栏标题旁的设备切换菜单（USB / 无线同时在线时显示）。
+/// NSButton + NSMenu 自绘：按钮显示当前设备名 + 小箭头，点击弹出在线设备列表。
+struct DeviceSwitcherButton: NSViewRepresentable {
+    let devices: [ConnectedDevice]
+    let activeSerial: String?
+    let onSelect: (String) -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton()
+        button.isBordered = false
+        button.title = ""
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.showMenu(_:))
+        button.setButtonType(.momentaryChange)
+        button.focusRingType = .none
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.devices = devices
+        context.coordinator.activeSerial = activeSerial
+        context.coordinator.onSelect = onSelect
+        let active = devices.first { $0.serial == activeSerial }
+        let name = active?.displayName ?? L.s("device.switchTitle")
+        let title = NSAttributedString(
+            string: name + " ",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ])
+        button.attributedTitle = title
+        button.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
+        button.imagePosition = .imageTrailing
+        button.sizeToFit()
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(devices: devices, activeSerial: activeSerial, onSelect: onSelect)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSButton,
+                      context: Context) -> CGSize? {
+        nsView.fittingSize
+    }
+
+    final class Coordinator: NSObject {
+        var devices: [ConnectedDevice]
+        var activeSerial: String?
+        var onSelect: (String) -> Void
+
+        init(devices: [ConnectedDevice], activeSerial: String?,
+             onSelect: @escaping (String) -> Void) {
+            self.devices = devices
+            self.activeSerial = activeSerial
+            self.onSelect = onSelect
+        }
+
+        @objc func showMenu(_ sender: NSButton) {
+            let menu = NSMenu()
+            for dev in devices {
+                let kind = dev.isWireless ? L.s("device.kindWireless") : "USB"
+                let item = NSMenuItem(title: "\(dev.displayName) · \(kind)",
+                                      action: #selector(pick(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = dev.serial
+                item.state = dev.serial == activeSerial ? .on : .off
+                menu.addItem(item)
+            }
+            menu.popUp(positioning: nil,
+                       at: NSPoint(x: 0, y: sender.bounds.height + 4),
+                       in: sender)
+        }
+
+        @objc private func pick(_ item: NSMenuItem) {
+            guard let serial = item.representedObject as? String else { return }
+            onSelect(serial)
         }
     }
 }
@@ -4140,6 +5071,27 @@ struct QuickDir: Identifiable {
     var id: String { path }
 }
 
+/// 曾通过无线（adb tcpip）连接过的设备记录。
+/// serial 是设备硬件序列号（ro.serialno，与 USB serial 一致）——IP 变化后
+/// 扫描网段时靠它确认「找到的还是同一台设备」；address 为上次已知的 ip:5555。
+struct WirelessDevice: Codable, Equatable {
+    var serial: String
+    var address: String
+    var name: String?
+}
+
+/// 当前在线的设备（USB 或无线 ip:port），供 Android 栏设备切换菜单用。
+struct ConnectedDevice: Identifiable, Equatable {
+    let serial: String
+    let model: String?
+    var id: String { serial }
+    /// 网络 serial 形如 ip:port，代表无线连接
+    var isWireless: Bool { serial.contains(":") }
+    var displayName: String {
+        model?.replacingOccurrences(of: "_", with: " ") ?? serial
+    }
+}
+
 struct FilePaneView: View {
     let title: String
     let subtitle: String
@@ -4186,6 +5138,10 @@ struct FilePaneView: View {
     let actions: [PaneAction]
     /// 仅 Android 栏提供：文件/应用视图切换（nil 时不显示切换器）
     var paneMode: (current: AndroidPaneMode, switchTo: (AndroidPaneMode) -> Void)? = nil
+    /// 仅 Android 栏提供：设备切换菜单（多设备在线时显示在标题旁）
+    var deviceSwitcher: (devices: [ConnectedDevice],
+                         activeSerial: String?,
+                         onSelect: (String) -> Void)? = nil
     /// 仅应用视图：搜索框文本（父视图持有）
     var appsSearch: Binding<String> = .constant("")
     /// 仅应用视图：应用列表加载中
@@ -4240,6 +5196,12 @@ struct FilePaneView: View {
                     .foregroundStyle(.secondary)
                 Text(title)
                     .font(.headline)
+                // 多设备在线（USB + 无线）：标题旁显示当前设备名的切换菜单
+                if let switcher = deviceSwitcher, switcher.devices.count > 1 {
+                    DeviceSwitcherButton(devices: switcher.devices,
+                                         activeSerial: switcher.activeSerial,
+                                         onSelect: switcher.onSelect)
+                }
                 Spacer()
                 // 当前真实路径：标题右侧常驻显示（caption2 淡灰等宽感）。
                 // 中段截断保住尾部目录名；hover 提示完整路径；双击复制。

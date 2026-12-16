@@ -14,6 +14,13 @@ A lightweight macOS app for browsing and transferring files between your Mac and
 - Click the Size header to sort either pane: descending → ascending → back to default (folders always on top)
 - Second-precision modification timestamps on both sides
 
+**Wireless & multiple devices**
+- Wireless connection over Wi‑Fi (`adb tcpip 5555`): connect once over USB, then unplug the cable — the app keeps using the wireless device
+- USB and Wi‑Fi devices can be connected at the same time, and several wireless devices at once. Switch the active device from the device menu next to the Android pane title
+- Devices connected over wireless are remembered; at launch the app reconnects them automatically even if the phone's IP address changed (local subnet scan, verified by device serial)
+- The wireless capsule menu lets you enable wireless for a USB device, disconnect a specific device, or enter an address manually
+- Header capsules show connected device names and addresses (e.g. `MEIZU 20 Pro (192.168.7.169:5555)`) with icons colored by connection state
+
 **Android tools**
 - One-click screenshot saved straight to your Mac — set a default save folder in Settings to skip the dialog, with an in-app toast on success
 - Installed apps view: search, filter user apps, sort, export APKs, uninstall, view package details, copy package name
@@ -48,6 +55,7 @@ This produces `MacDroid.app` as a Universal binary (arm64 + x86_64), ad-hoc sign
 1. Connect your Android device via USB and allow USB debugging when prompted.
 2. Launch MacDroid — the device is detected automatically.
 3. Browse both panes, select items, and use the action buttons at the bottom of each pane to transfer or manage files.
+4. For wireless: click the Wi‑Fi capsule in the header, choose your device (once USB is attached), then unplug the cable. A second device can be connected the same way.
 
 ## Screenshot
 

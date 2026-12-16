@@ -1,7 +1,6 @@
 /* MacDroid 本地化字符串表 — zh-Hant（人工翻译维护） */
 /* 键与 zh-Hans 一致；用 tools/i18n.py check 校验 */
 
-"about.detail" = "透過本機 adb 管理 Android 裝置檔案。";
 "about.versionFormat" = "版本 %@";
 "action.apply" = "套用";
 "action.cancel" = "取消";
@@ -183,3 +182,41 @@
 "quick.camera" = "相機照片";
 "quick.dcim" = "相簿";
 "quick.screenshots" = "擷圖";
+
+/* 无线连接 */
+"wireless.button" = "無線連接";
+"wireless.tooltip" = "透過 Wi‑Fi 連接裝置（adb tcpip）";
+"wireless.title" = "無線連接…";
+"wireless.connect" = "連線";
+"wireless.disconnect" = "中斷無線連接";
+"wireless.confirmUSBFormat" = "裝置 Wi‑Fi IP：%@\n將開啟 TCP 偵錯（連接埠 5555）並連接 %@。連線成功後即可拔掉 USB 線。";
+"wireless.inputPrompt" = "輸入裝置位址（IP 或 IP:連接埠，預設連接埠 5555）";
+"wireless.errInvalid" = "位址格式無效";
+"wireless.noIP" = "無法取得裝置的 Wi‑Fi IP，請確認裝置已連上 Wi‑Fi。";
+"wireless.failed" = "無線連接失敗";
+"wireless.errorConnect" = "無法連接到裝置，請確認 Wi‑Fi 已連線且 TCP 偵錯已開啟。";
+"wireless.errorTcpip" = "無法開啟 TCP 偵錯";
+"wireless.connectedToast" = "已透過無線連接：%@";
+"wireless.disconnectedToast" = "已中斷無線連接";
+"wireless.confirmDisconnectFormat" = "目前無線連接：%@。中斷後將回退到 USB 連線（若已插入）。";
+
+/* 连接指示 */
+"conn.usb" = "USB";
+"conn.usbOn" = "USB 已連接";
+"conn.usbOff" = "USB 未連接";
+
+/* 状态栏连接指示 */
+"status.connected" = "裝置已連線";
+"status.disconnected" = "裝置未連線";
+
+/* 设备切换 */
+"device.switchTitle" = "切換裝置";
+"device.kindWireless" = "無線";
+"device.switchedFormat" = "已切換到 %@";
+
+/* 多台无线 */
+"wireless.fromUsbFormat" = "透過 USB 開啟無線：%@";
+"wireless.disconnectOneFormat" = "中斷無線：%@（%@）";
+"wireless.enterAddress" = "輸入位址連線…";
+"wireless.reconnectSaved" = "重新連線已儲存的無線裝置";
+"wireless.countFormat" = "無線 %lld 台";
